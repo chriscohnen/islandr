@@ -162,6 +162,15 @@ class SiteMultiCidrTest {
     }
 
     @Test
+    void atlas_listsEveryAddressRangeOfAPartner_primaryFirst() {
+        Site s = createExternal(A, List.of(B));
+        Site lan = QuarkusTransaction.requiringNew().call(() -> sites.create(req("10.97.5.0/24", null, Site.KIND_INTERNAL)));
+        given().get("/api/v1/acl/atlas").then().statusCode(200)
+                .body("sites.find { it.id == '" + s.id + "' }.cidrs", org.hamcrest.Matchers.contains(A, B))
+                .body("sites.find { it.id == '" + lan.id + "' }.cidrs", org.hamcrest.Matchers.contains("10.97.5.0/24"));
+    }
+
+    @Test
     void api_acceptsAndReturnsCidrs() {
         String id = given().contentType("application/json")
                 .body("{\"name\":\"" + MARK + "-api\",\"cidr\":\"" + A + "\",\"kind\":\"external\",\"extraCidrs\":[\"" + B + "\"]}")

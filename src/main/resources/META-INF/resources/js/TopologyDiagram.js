@@ -3,7 +3,7 @@ import { defineComponent } from "vue";
 import { PATHS as ICON_PATHS } from "/js/Icons.js";
 import { t, relativeTime } from "/js/i18n.js";
 import { BUTTON_ZOOM_STEP, zoomKey } from "/js/diagramZoom.js";
-import { angleAt, freeArcAngles } from "/js/ringAngles.js";
+import { angleAt, freeArcAngles, radialPeerLabel, SPOKE_CLEARANCE, PARTNER_SPOKE_CLEARANCE } from "/js/ringAngles.js";
 
 // Three-tier radial topology with nested collapse/expand (issue #24):
 //   Hub (circle) → gateway peers (router-shaped box) + direct networks (box)
@@ -74,7 +74,6 @@ const PEER_ICON_ORBIT = 100;
 // the spokes to first-ring networks — a peer on a spoke sits on its line and
 // beside its box — and the sector below the hub, where its name and endpoint
 // are written. Half-widths in radians.
-const SPOKE_CLEARANCE = 0.30;                // ≈17° either side of a spoke
 const HUB_LABEL_ANGLE = Math.PI / 2;         // straight down
 const HUB_LABEL_CLEARANCE = 0.94;            // ≈54° either side: 36°…144°
 const PEER_SUMMARY_DIST = FIRST_RING - 40; // tier-3 collapsed node position, inside the site/gateway ring
@@ -146,25 +145,6 @@ function fanAngles(baseAngle, count) {
   return Array.from({ length: count }, (_, i) => arcStart + i * step);
 }
 
-/**
- * Where a peer icon's two label lines go: outward, away from the hub. A
- * label always written centred below its icon ran into the neighbour's and,
- * for anything below the hub, into the hub's own name. To the right of the
- * hub it starts right of the icon, to the left it ends left of it, and only
- * near the vertical axis is it centred above or below.
- */
-function radialPeerLabel(angle, iconR) {
-  const ux = Math.cos(angle);
-  const uy = Math.sin(angle);
-  if (Math.abs(ux) <= 0.15) {
-    return uy > 0
-      ? { x: 0, anchor: "middle", nameY: iconR + 12, ipY: iconR + 24 }
-      : { x: 0, anchor: "middle", nameY: -(iconR + 16), ipY: -(iconR + 4) };
-  }
-  const shift = uy * 8; // lean the block a little in the icon's own direction
-  return { x: Math.sign(ux) * (iconR + 6), anchor: ux > 0 ? "start" : "end",
-           nameY: -1 + shift, ipY: 11 + shift };
-}
 
 /**
  * The box a peer icon with its two label lines takes up (the diagram's bounding box must
@@ -643,7 +623,11 @@ export default defineComponent({
       const obstacles = [{ angle: HUB_LABEL_ANGLE, half: HUB_LABEL_CLEARANCE }];
       for (const g of this.gatewayLayout) if (g.isCentral) obstacles.push({ angle: g.angle, half: SPOKE_CLEARANCE });
       for (const n of this.directNetworkLayout) {
-        if (n.parentX === CX && n.parentY === CY) obstacles.push({ angle: n.angle, half: SPOKE_CLEARANCE });
+        // A partner writes a second label line ("Partner") under its box, so its spoke keeps
+        // peers further away (the geometry is checked in scripts/ring-angles.test.mjs).
+        if (n.parentX === CX && n.parentY === CY) {
+          obstacles.push({ angle: n.angle, half: n.site.kind === "external" ? PARTNER_SPOKE_CLEARANCE : SPOKE_CLEARANCE });
+        }
       }
       const icons = this.peerTier === "icons";
       const orbit = icons ? PEER_ICON_ORBIT : LIVE_DOT_ORBIT;
@@ -697,9 +681,10 @@ export default defineComponent({
         { x: CX - HUB_R, y: CY - HUB_R },
         { x: CX + HUB_R, y: CY + HUB_R + 30 }, // hub label + endpoint line
       ];
-      const addBox = (x, y, labelLines) => {
-        pts.push({ x: x - NODE_HALF_W, y: y - NODE_HALF_H });
-        pts.push({ x: x + NODE_HALF_W, y: y + NODE_HALF_H + 14 * labelLines });
+      const addBox = (x, y, labelLines, above = false) => {
+        // the label lines sit under the box, or above it (labelAbove)
+        pts.push({ x: x - NODE_HALF_W, y: y - NODE_HALF_H - (above ? 14 * labelLines : 0) });
+        pts.push({ x: x + NODE_HALF_W, y: y + NODE_HALF_H + (above ? 0 : 14 * labelLines) });
       };
       const addResourceRow = (item) => {
         // The label hangs off the icon in the row's own direction (dir) —
@@ -711,8 +696,8 @@ export default defineComponent({
         pts.push({ x: Math.min(iconEdge, labelEdge), y: item.y - RESOURCE_ICON_R });
         pts.push({ x: Math.max(iconEdge, labelEdge), y: item.y + RESOURCE_ICON_R });
       };
-      for (const item of this.gatewayLayout) addBox(item.x, item.y, item.gateway.sites.length > 1 ? 2 : 1);
-      for (const item of this.visibleNetworks) addBox(item.x, item.y, item.expanded ? 2 : 1);
+      for (const item of this.gatewayLayout) addBox(item.x, item.y, item.gateway.sites.length > 1 ? 2 : 1, this.labelAbove(item));
+      for (const item of this.visibleNetworks) addBox(item.x, item.y, item.expanded || this.isPartner(item.site) ? 2 : 1, this.labelAbove(item));
       for (const item of this.resourceLayout) addResourceRow(item);
       // The column-2+ bypass line (resourceBranchPath) runs a row-height
       // above the topmost row — pad for it explicitly, or a multi-column
@@ -800,6 +785,17 @@ export default defineComponent({
     t(key, vars) { return t(key, vars); },
     linkPath(x1, y1, x2, y2, bow) { return curvePath(x1, y1, x2, y2, bow); },
     isPartner(site) { return !!site && site.kind === "external"; },
+    // A box above the node it hangs from has its link arriving at the bottom edge, straight through
+    // the label written under it. Those labels go above the box instead; every other box keeps its
+    // label below. (Gateways carry centerX/Y, networks parentX/Y.)
+    labelAbove(item) {
+      const py = item.parentY !== undefined ? item.parentY : item.centerY;
+      return py !== undefined && item.y < py - NODE_HALF_H * 2;
+    },
+    // Baseline of a box's n-th label line (0 = name): under the box, or above it for labelAbove.
+    labelY(item, line, below = NODE_HALF_H + 15 + line * 13) {
+      return this.labelAbove(item) ? -(NODE_HALF_H + 8 + line * 13) : below;
+    },
     togglePartners() {
       this.showPartners = !this.showPartners;
       saveShowPartners(this.showPartners);
@@ -1508,11 +1504,11 @@ export default defineComponent({
              fill="none" stroke="currentColor" stroke-width="2"
              stroke-linecap="round" stroke-linejoin="round"
              v-html="routerIconMarkup()" />
-          <text class="node-label" :y="NODE_HALF_H + 15">{{ item.gateway.gatewayPeerName }}</text>
+          <text class="node-label" :y="labelY(item, 0)">{{ item.gateway.gatewayPeerName }}</text>
           <text v-if="item.gateway.sites.length > 1"
                 style="font-family: var(--font-mono); font-size: 10px; font-weight: 700;
                        fill: var(--accent); text-anchor: middle; pointer-events: none"
-                :y="NODE_HALF_H + 27">{{ item.gateway.sites.length }} {{ t('topology.networks_short') }}</text>
+                :y="labelY(item, 1, NODE_HALF_H + 27)">{{ item.gateway.sites.length }} {{ t('topology.networks_short') }}</text>
         </g>
 
         <!-- Network boxes — direct hub spokes, plus whichever gateway's group is expanded -->
@@ -1554,9 +1550,9 @@ export default defineComponent({
              stroke-linecap="round" stroke-linejoin="round"
              v-html="networkIconMarkup()" />
 
-          <text class="node-label" :y="NODE_HALF_H + 15">{{ item.site.name }}</text>
+          <text class="node-label" :y="labelY(item, 0)">{{ item.site.name }}</text>
           <text v-if="isPartner(item.site)" class="node-label"
-                :y="NODE_HALF_H + 28" style="fill: var(--fg3); font-size: 10px">{{ t('topology.partner') }}</text>
+                :y="labelY(item, 1, NODE_HALF_H + 28)" style="fill: var(--fg3); font-size: 10px">{{ t('topology.partner') }}</text>
           <text v-if="item.site.id === expandedSiteId && siteResourceLoading !== item.site.id && resourceLayout.length === 0 && item.count > 0"
                 class="node-label" :y="NODE_HALF_H + 29"
                 style="fill: var(--fg3); font-size: 10px">{{ t('topology.resources_hidden_cap') }}</text>

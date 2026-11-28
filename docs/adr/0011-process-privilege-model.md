@@ -1,6 +1,6 @@
 # ADR-0011 — Process privilege model: unprivileged user + scoped sudo for nft and wg
 
-**Status:** Accepted
+**Status:** Accepted — the Docker variant below is superseded by [ADR-0012](0012-docker-socket-proxy.md) since 0.11.0
 **Date:** 2026-06-06
 **Deciders:** Christian Cohnen
 
@@ -62,6 +62,14 @@ Key constraints:
 - The commands here are the ones the deployment scripts actually install ([`setup-hub.sh`](../install/setup-hub.sh), [docs/install.md](../install.md)); see [hardening.md](../install/hardening.md) for why each line looks the way it does.
 
 ### Docker variant
+
+> **Superseded by [ADR-0012](0012-docker-socket-proxy.md) (0.11.0).** The container
+> no longer gets `--cap-add NET_ADMIN` or `--network host` and carries no sudoers
+> rules. It mounts the socket of `islandr-proxy`, a host helper that accepts five
+> validated operations (check and load the ruleset; set, remove and read peers on
+> `wg0`) and runs the same scoped `sudo` commands as the native install. Without
+> the socket the container still starts, with enforcement unavailable. The text
+> below is kept as the decision record of the first container design.
 
 For the Docker deployment, the same model applies inside the container:
 

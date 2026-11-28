@@ -280,9 +280,13 @@ export default defineComponent({
       if (this.visibleUsers.length > 0) {
         out.push({ id: "__mobile__", name: t("atlas.circle_mobile"), kind: "mobile", nodes: this.visibleUsers });
       }
+      // site-multi-cidr: a partner with several address ranges shows the first and "+n"
+      const extraRanges = new Map((this.graph.sites || []).map((s) => [s.id, Math.max(0, (s.cidrs || []).length - 1)]));
+      const allRanges = new Map((this.graph.sites || []).map((s) => [s.id, (s.cidrs || []).join(", ")]));
       for (const site of bySite.values()) {
         out.push({
           id: site.id, name: site.name, cidr: site.cidr,
+          cidrExtra: extraRanges.get(site.id) || 0, cidrAll: allRanges.get(site.id) || site.cidr,
           gatewayPeerId: site.gatewayPeerId, gatewayPeerName: site.gatewayPeerName,
           kind: "site", nodes: site.resources,
         });
@@ -1048,7 +1052,7 @@ export default defineComponent({
                   :fill="circle.color" font-size="13" font-weight="600"
                   style="text-transform: uppercase; letter-spacing: 0.06em">{{ circle.name }}</text>
             <text v-if="circle.cidr" :x="circle.cx" :y="circle.cy - circle.r - 8" text-anchor="middle"
-                  fill="var(--fg2)" font-size="11" font-family="var(--font-mono)">{{ circle.cidr }}{{ externalSiteIds.has(circle.id) ? ' · ' + t('atlas.site_external') : '' }}</text>
+                  fill="var(--fg2)" font-size="11" font-family="var(--font-mono)"><title v-if="circle.cidrExtra">{{ circle.cidrAll }}</title>{{ circle.cidr }}{{ circle.cidrExtra ? ' +' + circle.cidrExtra : '' }}{{ externalSiteIds.has(circle.id) ? ' · ' + t('atlas.site_external') : '' }}</text>
           </g>
 
           <!-- Under the revoke tool the hovered edge turns red, thick AND

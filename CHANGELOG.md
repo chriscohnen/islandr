@@ -8,6 +8,11 @@ Where a change has a rationale worth reading before you rely on it, the linked A
 
 ---
 
+## 1.5.1
+
+- Fixed: in the dashboard topology, the label of a partner network no longer runs into a device label, and the label of a network or gateway that sits above its hub is written above the box, clear of the link
+- Fixed: the Atlas shows every address range of a partner that has several, not only the first
+
 ## 1.5.0
 
 - Added: an external network (a partner) can carry several address ranges, up to 16; each is routed to devices, masqueraded through the hub and covered by grants (API: `cidrs` next to `cidr`)

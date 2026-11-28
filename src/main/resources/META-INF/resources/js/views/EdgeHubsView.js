@@ -20,6 +20,7 @@ export default defineComponent({
       modal: null, // null | "create" | "edit"
       form: { name: "", enabled: true, lat: "", lng: "", locationLabel: "", endpoint: "", serverPublicKey: "", dnsServerIp: "" },
       editId: null,
+      idCopied: false,
       submitting: false,
       formError: null,
     };
@@ -32,6 +33,13 @@ export default defineComponent({
     if (this._offEscape) this._offEscape();
   },
   methods: {
+    // The id goes into the edge agent's configuration (ISLANDR_EDGE_ID) and its API paths, and
+    // nowhere else shows it.
+    async copyEditId() {
+      try { await navigator.clipboard.writeText(this.editId); } catch (e) { /* the id is on screen to copy by hand */ }
+      this.idCopied = true;
+      setTimeout(() => { this.idCopied = false; }, 1500);
+    },
     relativeTime(iso) { return relativeTime(iso); },
     t,
     async load() {
@@ -197,6 +205,14 @@ export default defineComponent({
         <form @submit.prevent="submit">
           <div class="modal-body">
             <div v-if="formError" class="error-banner">{{ formError }}</div>
+            <div v-if="modal === 'edit' && editId" class="field" style="margin-bottom: var(--space-4)">
+              <label for="edgeHubId">{{ t('edge_hubs.field_id') }}</label>
+              <div style="display:flex; gap: var(--space-2)">
+                <input id="edgeHubId" class="input mono" :value="editId" readonly @focus="$event.target.select()" />
+                <button type="button" class="btn btn-ghost btn-sm" @click="copyEditId">{{ idCopied ? t('common.copied') : t('common.copy') }}</button>
+              </div>
+              <div class="field-hint">{{ t('edge_hubs.field_id_hint') }}</div>
+            </div>
             <div class="field" style="margin-bottom: var(--space-4)">
               <label for="edgeHubName">{{ t('edge_hubs.field_name') }}</label>
               <input id="edgeHubName" class="input" v-model="form.name" required :placeholder="t('edge_hubs.field_name_ph')" />
