@@ -465,9 +465,19 @@ public class AclResolutionService {
                 .getResultList();
         // atlas-edge-hubs: with edge hubs off, every network is the central hub's.
         boolean edgeHubsOn = settingsSvc.get().edgeHubsEnabled;
+        // further address ranges of external networks (site-multi-cidr), grouped by site in order
+        java.util.Map<String, List<String>> extraCidrs = new java.util.HashMap<>();
+        for (SiteExtraCidr x : SiteExtraCidr.<SiteExtraCidr>list("order by siteId, position")) {
+            extraCidrs.computeIfAbsent(x.siteId, k -> new java.util.ArrayList<>()).add(x.cidr);
+        }
         List<AtlasDto.SiteNode> siteNodes = siteRows.stream()
-                .map(s -> new AtlasDto.SiteNode((String) s[0], (String) s[1], (String) s[2], (String) s[3], (String) s[4],
-                        edgeHubsOn ? (String) s[5] : null, (String) s[6]))
+                .map(s -> {
+                    List<String> all = new java.util.ArrayList<>();
+                    all.add((String) s[2]);
+                    all.addAll(extraCidrs.getOrDefault((String) s[0], List.of()));
+                    return new AtlasDto.SiteNode((String) s[0], (String) s[1], (String) s[2], (String) s[3], (String) s[4],
+                            edgeHubsOn ? (String) s[5] : null, (String) s[6], all);
+                })
                 .toList();
         // Every edge hub, also one that serves no network yet — leaving it out
         // would read as "this hub does not exist".

@@ -222,6 +222,9 @@ into columns so the whole diagram stays in view. In the Atlas, picking a role sh
 it is granted as a whole, a network grant can be removed from its line, and the grants table has
 a quick search.
 
+*1.5.1 fixed overlapping labels in the dashboard topology and shows every address range of a
+partner in the Atlas.*
+
 **1.4.0** brought backups to an S3-compatible bucket you control (encrypted with a key you write
 down, restorable on a fresh hub), a dashboard that refreshes itself, external networks that are
 reached through the hub's own address, portal links by DNS name and a firewall that writes one

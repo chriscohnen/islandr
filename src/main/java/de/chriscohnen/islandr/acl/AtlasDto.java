@@ -55,7 +55,9 @@ public class AtlasDto {
                            // null = the central hub, and always null while edge hubs are off.
                            String edgeHubId,
                            // internal (default) or external — a partner network reached through the hub's address
-                           String kind) {}
+                           String kind,
+                           // site-multi-cidr: every address range, the primary first
+                           List<String> cidrs) {}
 
     /** atlas-edge-hubs: an edge hub (listed while edge hubs are on, served networks or not). */
     public record EdgeHubNode(String id, String name) {}
