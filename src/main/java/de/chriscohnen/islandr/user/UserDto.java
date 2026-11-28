@@ -99,7 +99,10 @@ public final class UserDto {
 
     public record LocaleRequest(String locale) {}
 
-    public record EnabledRequest(boolean enabled) {}
+    /** {@code restorePeerIds}: when enabling, the user's disabled peers to switch back on (user-enable-restores-peers). */
+    public record EnabledRequest(boolean enabled, java.util.List<String> restorePeerIds) {
+        public EnabledRequest(boolean enabled) { this(enabled, null); }
+    }
 
     private UserDto() {}
 }

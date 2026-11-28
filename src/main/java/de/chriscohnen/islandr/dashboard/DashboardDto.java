@@ -133,7 +133,10 @@ public final class DashboardDto {
             String name,
             boolean enabled,
             double lat,
-            double lng
+            double lng,
+            // edge-online-status: ONLINE | STALE | NEVER for the admin dashboard; null in the
+            // portal, where an employee has no use for whether an agent is reporting.
+            String reportState
     ) {}
 
     public record TopologySite(

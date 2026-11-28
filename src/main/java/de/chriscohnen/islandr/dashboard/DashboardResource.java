@@ -289,7 +289,8 @@ public class DashboardResource {
 
         List<DashboardDto.TopologyHub> topoEdgeHubs = de.chriscohnen.islandr.acl.EdgeHub.<de.chriscohnen.islandr.acl.EdgeHub>listAll()
                 .stream()
-                .map(e -> new DashboardDto.TopologyHub(e.id, e.name, e.enabled, e.lat, e.lng))
+                .map(e -> new DashboardDto.TopologyHub(e.id, e.name, e.enabled, e.lat, e.lng,
+                        e.reportState(Instant.now())))
                 .toList();
 
         DashboardDto.Topology topology = new DashboardDto.Topology(

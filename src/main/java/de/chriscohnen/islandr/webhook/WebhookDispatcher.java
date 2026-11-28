@@ -196,6 +196,7 @@ public class WebhookDispatcher {
             case WebhookEventType.ACME_CERT_RENEWED -> "Certificate renewed";
             case WebhookEventType.ACME_CERT_RENEWAL_FAILED -> "Certificate renewal failed";
             case WebhookEventType.FIREWALL_APPLY_FAILED -> "Firewall apply failed";
+            case WebhookEventType.WG_UNMANAGED_PEER -> "Unmanaged WireGuard peer";
             case WebhookEventType.TEST -> "Test notification";
             default -> eventType;
         };

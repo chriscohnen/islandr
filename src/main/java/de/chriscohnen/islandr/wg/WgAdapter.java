@@ -10,7 +10,7 @@ import java.util.List;
  * <ul>
  *   <li>{@link RealWgAdapter} — shells out to the {@code wg} CLI via ProcessBuilder.
  *       Production path; also works on macOS for the userspace-only methods
- *       ({@code genKeypair}, parsing) since wireguard-tools is installed via brew.
+ *       (parsing; keys are made in-process, see {@link WgKeys}).
  *   <li>{@link MockWgAdapter} — deterministic in-memory implementation. Used in
  *       tests and as the {@code islandr.wg.mode=mock} runtime mode for dev on
  *       hosts that can't run a real wg interface.

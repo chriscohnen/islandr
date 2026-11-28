@@ -42,7 +42,8 @@ public class UserAccessService {
      * <p>Deliberately one-way. Re-enabling a user does <b>not</b> bring their
      * peers back: some may have been off for unrelated reasons long before the
      * account was locked, and deciding that a device may reconnect stays an
-     * explicit, per-peer admin action.
+     * explicit admin action — one by one, or by choosing from the list the
+     * enable dialog shows ({@link #restorePeerAccess}).
      *
      * <p>The ruleset is recomputed when something changed. Removing the peer
      * from the interface already stops it connecting, so a stale forward rule
@@ -57,5 +58,22 @@ public class UserAccessService {
         for (Peer p : live) peers.setEnabled(p.id, false);
         rulesets.recomputeFromHook();
         return live.size();
+    }
+
+    /**
+     * Switches the chosen peers of {@code userId} back on and returns the ones that were
+     * actually off. The admin picks them: the cascade above cannot tell a peer it switched
+     * off from one that was off already, so nothing is restored on its own.
+     *
+     * <p>Ids that are not this user's peers are ignored, so a stale dialog or a forged id
+     * cannot enable somebody else's device.
+     */
+    @Transactional
+    public List<Peer> restorePeerAccess(String userId, List<String> peerIds) {
+        if (peerIds == null || peerIds.isEmpty()) return List.of();
+        List<Peer> off = Peer.list("userId = ?1 and enabled = false and id in ?2", userId, peerIds);
+        for (Peer p : off) peers.setEnabled(p.id, true);
+        if (!off.isEmpty()) rulesets.recomputeFromHook();
+        return off;
     }
 }

@@ -58,6 +58,29 @@ class EdgeHubResourceTest {
                 .body("name", org.hamcrest.Matchers.hasItem(name));
     }
 
+    /** edge-online-status: the list says whether the agent is reporting — never, then online, then stale. */
+    @Test
+    void list_carriesTheReportState() {
+        String name = "State-" + uniq();
+        String id = given().contentType(ContentType.JSON)
+                .body(Map.of("name", name, "enabled", true, "lat", 48.1, "lng", 11.5))
+                .when().post("/api/v1/edge-hubs").then().statusCode(201)
+                .body("reportState", equalTo("NEVER")).extract().path("id");
+
+        setLastSync(id, java.time.Instant.now().minusSeconds(20));
+        given().when().get("/api/v1/edge-hubs").then().statusCode(200)
+                .body("find { it.id == '" + id + "' }.reportState", equalTo("ONLINE"));
+
+        setLastSync(id, java.time.Instant.now().minusSeconds(600));
+        given().when().get("/api/v1/edge-hubs").then().statusCode(200)
+                .body("find { it.id == '" + id + "' }.reportState", equalTo("STALE"));
+    }
+
+    @Transactional
+    void setLastSync(String id, java.time.Instant at) {
+        EdgeHub.<EdgeHub>findById(id).lastSyncAt = at;
+    }
+
     @Test
     void create_rejectsADuplicateName() {
         String name = "Hamburg-" + uniq();

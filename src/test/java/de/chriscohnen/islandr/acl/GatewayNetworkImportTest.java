@@ -5,8 +5,10 @@ import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 import jakarta.ws.rs.BadRequestException;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -24,6 +26,18 @@ class GatewayNetworkImportTest {
 
     @Inject SiteService sites;
 
+    private final List<String> gateways = new ArrayList<>();
+
+    /** The networks an import creates outlive the test; the next class's settings preview would list them. */
+    @AfterEach
+    @Transactional
+    void removeWhatWasCreated() {
+        if (gateways.isEmpty()) return;
+        Site.delete("gatewayPeerId in ?1", gateways);
+        Peer.delete("id in ?1", gateways);
+        gateways.clear();
+    }
+
     private String uniq() {
         return UUID.randomUUID().toString().substring(0, 8);
     }
@@ -36,6 +50,7 @@ class GatewayNetworkImportTest {
         p.type = "site";
         p.siteAllowedCidrs = cidrs;
         p.persist();
+        gateways.add(p.id);
         return p;
     }
 
@@ -45,6 +60,7 @@ class GatewayNetworkImportTest {
                 "CLKEY" + UUID.randomUUID().toString().replace("-", "").substring(0, 22) + "AAAA=",
                 freeIp());
         p.persist();
+        gateways.add(p.id);
         return p;
     }
 

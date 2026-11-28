@@ -47,6 +47,27 @@ public class OidcProvider extends PanacheEntityBase {
     @Column(name = "allowed_domains", columnDefinition = "TEXT")
     public String allowedDomains;
 
+    /** Microsoft only: switch off users whose Entra account is blocked or deleted. Off by
+     *  default — it needs the Graph permission {@code User.Read.All} and calls out on a timer. */
+    @Column(name = "sync_account_status", nullable = false, columnDefinition = "INTEGER")
+    public boolean syncAccountStatus;
+
+    @Column(name = "sync_interval_minutes", nullable = false)
+    public int syncIntervalMinutes = 5;
+
+    @Column(name = "last_sync_at")
+    public Instant lastSyncAt;
+
+    /** {@code ok}, {@code failed} or {@code blocked} (too many accounts at once to trust). */
+    @Column(name = "last_sync_status", length = 16)
+    public String lastSyncStatus;
+
+    @Column(name = "last_sync_message", length = 500)
+    public String lastSyncMessage;
+
+    @Column(name = "last_sync_disabled", nullable = false)
+    public int lastSyncDisabled;
+
     @Column(name = "updated_at", nullable = false)
     public Instant updatedAt;
 

@@ -175,6 +175,7 @@ public class PeerService {
         }
 
         String conf = renderConf(privateKeyForResponse, peer.assignedIp, peer.assignedIpv6, presharedKey, settings, peer.mtu, null, peer.includeDns, peer.edgeHubId);
+        markConfigIssued(peer, settings);
         String qrPng = privateKeyForResponse != null ? qr.toDataUrl(conf) : null;
 
         return new PeerDto.CreateResponse(
@@ -200,10 +201,12 @@ public class PeerService {
                         .type(jakarta.ws.rs.core.MediaType.TEXT_PLAIN).build());
     }
 
+    @Transactional
     public PeerDto.CreateResponse reshow(String peerId) {
         Settings settings = settingsSvc.get();
         Peer peer = Peer.findById(peerId);
         if (peer == null) throw new NotFoundException("peer not found: " + peerId);
+        markConfigIssued(peer, settings);
         if (peer.privateKeyPem != null) {
             String rawKey = encSvc.isEncrypted(peer.privateKeyPem)
                     ? encSvc.decrypt(peer.privateKeyPem)
@@ -477,6 +480,7 @@ public class PeerService {
                 ? encSvc.decrypt(peer.privateKeyPem)
                 : peer.privateKeyPem;
         String conf = renderConf(rawKey, peer.assignedIp, peer.assignedIpv6, peer.presharedKey, settings, peer.mtu, peer.persistentKeepalive, peer.includeDns, peer.edgeHubId);
+        markConfigIssued(peer, settings);
         String qrPng = rawKey != null ? qr.toDataUrl(conf) : null;
         return new PeerDto.CreateResponse(
                 PeerDto.Response.from(peer),
@@ -598,6 +602,7 @@ public class PeerService {
         }
 
         String conf = renderConf(kp.privateKey(), peer.assignedIp, peer.assignedIpv6, peer.presharedKey, settings, peer.mtu, peer.persistentKeepalive, peer.includeDns, peer.edgeHubId);
+        markConfigIssued(peer, settings);
         String qrPng = qr.toDataUrl(conf);
         return new PeerDto.CreateResponse(
                 PeerDto.Response.from(peer),
@@ -1068,6 +1073,78 @@ public class PeerService {
     }
 
     /**
+     * The client-side {@code AllowedIPs} a configuration carries for a peer at {@code edge}
+     * (null = the central hub). One place for the rendering and for the stale-config check,
+     * so the two cannot disagree.
+     */
+    private String computeAllowedIps(Settings settings, boolean peerIncludeDns,
+                                     de.chriscohnen.islandr.acl.EdgeHub edge) {
+        String effectiveDns = edge != null ? edge.dnsServerIp : settings.effectiveClientDns();
+        // The split-tunnel supernet is dropped for an edge peer and its sites
+        // listed individually instead. The supernet is one CIDR declared to
+        // cover every site network, so at an edge it would route the other
+        // hubs' sites into a tunnel that cannot deliver them — a black hole
+        // that looks like a route. Listing this edge's sites is exact.
+        String splitSupernet = edge != null ? null : settings.splitSupernet;
+        java.util.List<String> siteCidrs = edge != null
+                ? de.chriscohnen.islandr.acl.Site.enabledGatewayCidrsServedBy(edge.id)
+                : de.chriscohnen.islandr.acl.Site.clientRoutedCidrs();
+        return AllowedIpsCalculator.compute(
+                settings.tunnelMode, settings.allowedIpsMode, settings.wgClientAllowedIps,
+                settings.wgSubnet, settings.wgSubnet6, splitSupernet,
+                siteCidrs,
+                effectiveDns, peerIncludeDns);
+    }
+
+    /** Order- and spacing-insensitive fingerprint of an {@code AllowedIPs} list. */
+    static String allowedIpsFingerprint(String allowedIps) {
+        String canonical = java.util.Arrays.stream(allowedIps.split(","))
+                .map(String::trim).filter(x -> !x.isEmpty()).sorted()
+                .collect(java.util.stream.Collectors.joining(","));
+        try {
+            byte[] d = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(canonical.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(d);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private de.chriscohnen.islandr.acl.EdgeHub edgeOf(String edgeHubId) {
+        return edgeHubId == null ? null : de.chriscohnen.islandr.acl.EdgeHub.findById(edgeHubId);
+    }
+
+    /**
+     * Notes that a configuration for {@code peer} was produced now, so "Mein Zugang" can tell
+     * later when the networks it should carry have moved on. Site gateways are not clients of
+     * this configuration and are left out.
+     */
+    void markConfigIssued(Peer peer, Settings settings) {
+        if (!"client".equals(peer.type)) return;
+        peer.configAllowedIpsHash = allowedIpsFingerprint(
+                computeAllowedIps(settings, peer.includeDns, edgeOf(peer.edgeHubId)));
+    }
+
+    /**
+     * Which of these peers hold a configuration older than the networks they should reach.
+     * One calculation per distinct (hub, DNS) combination, not per device. A peer with no
+     * recorded issue is never stale: nothing to compare, and no alarm for every existing device.
+     */
+    public java.util.Set<String> staleConfigPeerIds(java.util.List<Peer> peers) {
+        Settings settings = settingsSvc.get();
+        java.util.Map<String, String> wanted = new java.util.HashMap<>();
+        java.util.Set<String> stale = new java.util.HashSet<>();
+        for (Peer p : peers) {
+            if (p.configAllowedIpsHash == null || !"client".equals(p.type)) continue;
+            String key = p.edgeHubId + "|" + p.includeDns;
+            String now = wanted.computeIfAbsent(key, k -> allowedIpsFingerprint(
+                    computeAllowedIps(settings, p.includeDns, edgeOf(p.edgeHubId))));
+            if (!now.equals(p.configAllowedIpsHash)) stale.add(p.id);
+        }
+        return stale;
+    }
+
+    /**
      * peer-edge-config-variant (ADR-I-0003): the {@code [Peer]} block names the
      * hub this peer dials, which is its own edge when {@code edgeHubId} is set
      * and the central hub when it is not. Four values differ: the server key,
@@ -1130,15 +1207,7 @@ public class PeerService {
         // cover every site network, so at an edge it would route the other
         // hubs' sites into a tunnel that cannot deliver them — a black hole
         // that looks like a route. Listing this edge's sites is exact.
-        String splitSupernet = edge != null ? null : settings.splitSupernet;
-        java.util.List<String> siteCidrs = edge != null
-                ? de.chriscohnen.islandr.acl.Site.enabledGatewayCidrsServedBy(edge.id)
-                : de.chriscohnen.islandr.acl.Site.clientRoutedCidrs();
-        String allowedIps = AllowedIpsCalculator.compute(
-                settings.tunnelMode, settings.allowedIpsMode, settings.wgClientAllowedIps,
-                settings.wgSubnet, settings.wgSubnet6, splitSupernet,
-                siteCidrs,
-                effectiveDns, peerIncludeDns);
+        String allowedIps = computeAllowedIps(settings, peerIncludeDns, edge);
 
         sb.append("\n[Peer]\n");
         sb.append("PublicKey = ").append(serverPublicKey).append("\n");

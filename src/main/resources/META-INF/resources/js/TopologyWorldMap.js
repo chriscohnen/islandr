@@ -222,7 +222,7 @@ export default defineComponent({
       }
       for (const h of this.edgeHubs) {
         if (!isValidCoord(h.lat, h.lng)) continue;
-        out.push({ id: h.id, name: h.name, enabled: h.enabled, lat: h.lat, lng: h.lng, ...project(h.lat, h.lng) });
+        out.push({ id: h.id, name: h.name, enabled: h.enabled, reportState: h.reportState, lat: h.lat, lng: h.lng, ...project(h.lat, h.lng) });
       }
       return out;
     },
@@ -693,7 +693,7 @@ export default defineComponent({
             <circle class="hub-pulse" cx="0" cy="0" :r="HUB_R" />
             <circle class="hub-core"  cx="0" cy="0" :r="HUB_R - 3" />
             <text class="hub-label" :x="labelDir(hub.x) * (HUB_R + 6)" y="4"
-                  :style="'text-anchor:' + (labelDir(hub.x) > 0 ? 'start' : 'end')">{{ hub.name }}</text>
+                  :style="'text-anchor:' + (labelDir(hub.x) > 0 ? 'start' : 'end')">{{ hub.name }}{{ hub.enabled && hub.reportState === 'STALE' ? ' · ' + t('edge_hubs.state_stale') : '' }}</text>
           </g>
         </g>
 

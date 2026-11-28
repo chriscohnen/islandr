@@ -120,7 +120,7 @@ public class MyAccessResource {
                 .toList();
 
         List<DashboardDto.TopologyHub> topoEdgeHubs = EdgeHub.<EdgeHub>listAll().stream()
-                .map(e -> new DashboardDto.TopologyHub(e.id, e.name, e.enabled, e.lat, e.lng))
+                .map(e -> new DashboardDto.TopologyHub(e.id, e.name, e.enabled, e.lat, e.lng, null))
                 .toList();
 
         return new DashboardDto.Topology(

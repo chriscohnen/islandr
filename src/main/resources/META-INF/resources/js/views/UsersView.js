@@ -42,6 +42,11 @@ export default defineComponent({
       validUntilUser: null,
       validUntilInput: "",
       validUntilSaving: false,
+      // user-enable-restores-peers: enabling a user lists their switched-off devices
+      restoreUser: null,
+      restorePeers: [],
+      restoreSelected: new Set(),
+      restoreSaving: false,
       // Google Workspace import dialog
       gwsOpen: false,
       gwsLoading: false,
@@ -88,7 +93,8 @@ export default defineComponent({
   async mounted() {
     await this.load();
     this._offEscape = onEscape(() => {
-      if (this.validUntilUser) this.closeValidUntilDialog();
+      if (this.restoreUser) this.closeRestoreDialog();
+      else if (this.validUntilUser) this.closeValidUntilDialog();
       else if (this.gwsOpen) this.closeGwsDialog();
     });
     this._offSlash = onSlashFocus(() => this.$refs.searchInput);
@@ -162,11 +168,50 @@ export default defineComponent({
     },
 
     async toggleEnabled(user) {
+      if (user.enabled) return this.putEnabled(user, false, []);
+      // Switching a user back on does not switch their devices on: some were off before the
+      // lock. When there are switched-off devices the admin chooses; otherwise nothing to ask.
+      let off = [];
+      try {
+        const res = await fetch("/api/v1/users/" + user.id + "/peers");
+        if (res.ok) off = (await res.json()).filter((p) => !p.enabled);
+      } catch (e) { /* the choice is an extra: enable the user alone */ }
+      if (off.length === 0) return this.putEnabled(user, true, []);
+      this.restoreUser = user;
+      this.restorePeers = off;
+      this.restoreSelected = new Set(off.map((p) => p.id));
+    },
+
+    toggleRestorePeer(id) {
+      const next = new Set(this.restoreSelected);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      this.restoreSelected = next;
+    },
+
+    closeRestoreDialog() {
+      this.restoreUser = null;
+      this.restorePeers = [];
+      this.restoreSelected = new Set();
+    },
+
+    async confirmRestore(withPeers) {
+      const user = this.restoreUser;
+      if (!user) return;
+      this.restoreSaving = true;
+      try {
+        await this.putEnabled(user, true, withPeers ? [...this.restoreSelected] : []);
+      } finally {
+        this.restoreSaving = false;
+        this.closeRestoreDialog();
+      }
+    },
+
+    async putEnabled(user, enabled, restorePeerIds) {
       try {
         const res = await fetch("/api/v1/users/" + user.id + "/enabled", {
           method: "PUT",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ enabled: !user.enabled }),
+          body: JSON.stringify({ enabled, restorePeerIds }),
         });
         if (!res.ok) throw new Error("HTTP " + res.status);
         await this.load();
@@ -452,6 +497,37 @@ export default defineComponent({
         <button v-if="googleWsAvailable" class="btn btn-ghost btn-sm" @click="openGwsDialog">
           <Icon name="users" :size="13" />{{ t('users.gws_btn') }}
         </button>
+      </div>
+    </div>
+
+    <!-- user-enable-restores-peers: choose which switched-off devices come back with the user -->
+    <div v-if="restoreUser" class="modal-backdrop" @click.self="closeRestoreDialog">
+      <div class="modal modal-sm">
+        <div class="modal-header">
+          <h2>{{ t('users.restore_title', { name: restoreUser.displayName }) }}</h2>
+          <button class="btn btn-ghost btn-sm" @click="closeRestoreDialog">✕</button>
+        </div>
+        <div class="modal-body">
+          <p style="margin-top: 0">{{ t('users.restore_intro') }}</p>
+          <label v-for="p in restorePeers" :key="p.id"
+                 style="display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) 0">
+            <input type="checkbox" :checked="restoreSelected.has(p.id)" @change="toggleRestorePeer(p.id)" />
+            <span>{{ p.name }}</span>
+            <span class="mono muted" style="font-size: var(--text-xs)">{{ p.assignedIp }}</span>
+            <span class="muted" style="margin-left: auto; font-size: var(--text-xs)">
+              {{ p.lastSeenAt ? t('users.restore_last_seen', { when: formatDate(p.lastSeenAt) }) : t('users.restore_never_seen') }}
+            </span>
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" :disabled="restoreSaving" @click="confirmRestore(false)">
+            {{ t('users.restore_user_only') }}
+          </button>
+          <button type="button" class="btn btn-primary" :disabled="restoreSaving || restoreSelected.size === 0"
+                  @click="confirmRestore(true)">
+            {{ t('users.restore_with_peers', { n: restoreSelected.size }) }}
+          </button>
+        </div>
       </div>
     </div>
 

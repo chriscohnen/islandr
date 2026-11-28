@@ -42,7 +42,7 @@ export default defineComponent({
       // revoked every port-scoped grant on the port).
       portFormFor: null,
       portEditId: null,
-      portForm: { allPorts: false, port: "", portEnd: "", transport: "tcp", protocol: "", label: "", pathPrefix: "",
+      portForm: { allPorts: false, port: "", portEnd: "", transport: "tcp", protocol: "", label: "", pathPrefix: "", defaultUser: "", alsoSftp: false, links: [],
         // #72: empty string, not 0 — the port is "unlimited" until the admin
         // types a number, and 0 would mean "nobody may ever reach it".
         maxConcurrentUsers: "", maxReservationMinutes: "", autoApproveReservations: true,
@@ -485,6 +485,8 @@ export default defineComponent({
     },
     // resource-links-by-name: the names a port may link by — only the
     // resource's own (main name and aliases), never free text.
+    addPortLink() { this.portForm.links.push({ label: "", host: "", path: "" }); },
+    removePortLink(i) { this.portForm.links.splice(i, 1); },
     portLinkNames() {
       const r = this.resources.find((x) => x.id === this.portFormFor);
       if (!r || !r.dnsName) return [];
@@ -513,7 +515,7 @@ export default defineComponent({
     openPortForm(resourceId) {
       this.portFormFor = resourceId;
       this.portEditId = null;
-      this.portForm = { allPorts: false, port: "", portEnd: "", transport: "tcp", protocol: "", label: "", pathPrefix: "", linkHost: "",
+      this.portForm = { allPorts: false, port: "", portEnd: "", transport: "tcp", protocol: "", label: "", pathPrefix: "", defaultUser: "", alsoSftp: false, links: [], linkHost: "",
         maxConcurrentUsers: "", maxReservationMinutes: "", autoApproveReservations: true,
         rdpClipboard: false, rdpFileTransfer: false, rdpAccessMode: "native" };
       this.portError = null;
@@ -535,6 +537,9 @@ export default defineComponent({
         protocol: p.protocol,
         label: p.label || "",
         pathPrefix: p.pathPrefix || "",
+        defaultUser: p.defaultUser || "",
+        alsoSftp: !!p.alsoSftp,
+        links: (p.links || []).map((l) => ({ label: l.label, host: l.host || "", path: l.path || "" })),
         linkHost: p.linkHost || "",
         maxConcurrentUsers: p.maxConcurrentUsers == null ? "" : String(p.maxConcurrentUsers),
         maxReservationMinutes: p.maxReservationMinutes == null ? "" : String(p.maxReservationMinutes),
@@ -762,6 +767,12 @@ export default defineComponent({
             protocol: this.portForm.protocol,
             label: this.portForm.label || null,
             pathPrefix: this.portForm.pathPrefix || null,
+            defaultUser: this.portForm.defaultUser || null,
+            alsoSftp: this.portForm.protocol === "SSH" && this.portForm.alsoSftp,
+            // port-multi-links: always sent for a web port, so removing the last link sticks
+            links: this.portForm.protocol === "HTTP" || this.portForm.protocol === "HTTPS"
+              ? this.portForm.links.filter((l) => l.label.trim()).map((l) => ({ label: l.label.trim(), host: l.host || null, path: l.path.trim() || null }))
+              : null,
             linkHost: this.portForm.linkHost || null,
             // Blank capacity fields go over the wire as null ("unlimited" /
             // "no ceiling"), not as 0 or "" — the server distinguishes absent
@@ -1220,6 +1231,8 @@ export default defineComponent({
                    not just what it is called, so both are readable without
                    opening anything (#82). -->
               <span v-if="p.pathPrefix" class="res-port-badge mono">{{ p.pathPrefix }}</span>
+              <span v-if="p.defaultUser" class="res-port-badge mono">{{ p.defaultUser }}@</span>
+              <span v-if="p.alsoSftp" class="res-port-badge">+ SFTP</span>
               <span v-if="p.maxConcurrentUsers != null" class="res-port-badge">
                 <span aria-hidden="true">◱</span> {{ t('resources.port_badge_capacity', { n: p.maxConcurrentUsers }) }}
               </span>
@@ -1287,6 +1300,37 @@ export default defineComponent({
                 <div v-if="portForm.protocol === 'HTTP' || portForm.protocol === 'HTTPS'" class="field" style="margin: 0; flex: 1">
                   <label>{{ t('resources.label_path_prefix') }}</label>
                   <input class="input mono" v-model="portForm.pathPrefix" placeholder="/admin" />
+                </div>
+                <!-- ssh-default-user: a login name only. Shown for SSH and SFTP, where the portal link carries it. -->
+                <div v-if="portForm.protocol === 'SSH' || portForm.protocol === 'SFTP'" class="field" style="margin: 0; flex-basis: 100%">
+                  <label>{{ t('resources.label_default_user') }}</label>
+                  <input class="input mono" v-model="portForm.defaultUser" maxlength="64" autocomplete="off" placeholder="deploy" />
+                  <div class="field-hint">{{ t('resources.hint_default_user') }}</div>
+                  <!-- port-also-sftp: SFTP rides on SSH, so one port can offer both links. -->
+                  <label v-if="portForm.protocol === 'SSH'" style="display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2)">
+                    <input type="checkbox" v-model="portForm.alsoSftp" />
+                    <span>{{ t('resources.also_sftp') }}</span>
+                  </label>
+                </div>
+                <!-- port-multi-links: further links of a web port (several applications behind one
+                     address, told apart by name and path). The scheme is the port's own. -->
+                <div v-if="portForm.protocol === 'HTTP' || portForm.protocol === 'HTTPS'" class="field" style="margin: 0; flex-basis: 100%">
+                  <label>{{ t('resources.label_more_links') }}</label>
+                  <div v-for="(l, i) in portForm.links" :key="i" style="display: flex; gap: var(--space-2); margin-bottom: var(--space-2)">
+                    <input class="input" style="flex: 1" v-model="l.label" maxlength="64" :placeholder="t('resources.more_link_label_ph')" />
+                    <select class="input" style="flex: 1" v-model="l.host" :aria-label="t('resources.label_link_host')">
+                      <option value="">{{ t('resources.more_link_host_port') }}</option>
+                      <option value="ip">{{ t('resources.link_host_ip') }}</option>
+                      <option v-if="portLinkFqdn()" value="@fqdn">{{ portLinkFqdn() }}</option>
+                      <option v-for="n in portLinkNames()" :key="n" :value="n">{{ n }}</option>
+                    </select>
+                    <input class="input mono" style="flex: 1" v-model="l.path" placeholder="/app" />
+                    <button type="button" class="btn btn-ghost btn-sm" :aria-label="t('resources.more_link_remove')" @click="removePortLink(i)">✕</button>
+                  </div>
+                  <button type="button" class="btn btn-ghost btn-sm" :disabled="portForm.links.length >= 20" @click="addPortLink">
+                    {{ t('resources.more_link_add') }}
+                  </button>
+                  <div class="field-hint">{{ t('resources.more_link_hint') }}</div>
                 </div>
                 <div v-if="portLinkNames().length || portLinkFqdn()" class="field" style="margin: 0; flex: 1">
                   <label>{{ t('resources.label_link_host') }}</label>

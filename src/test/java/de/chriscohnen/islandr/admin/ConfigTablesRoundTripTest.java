@@ -49,6 +49,19 @@ class ConfigTablesRoundTripTest {
     /** Seeded rows outlive their test, and assigned_ip is unique: never reuse an address. */
     private static final java.util.concurrent.atomic.AtomicInteger nextIp = new java.util.concurrent.atomic.AtomicInteger();
 
+    /** What seed() leaves behind would show up in every test class that runs after this one. */
+    @org.junit.jupiter.api.AfterEach
+    void removeWhatWasSeeded() {
+        QuarkusTransaction.requiringNew().run(() -> {
+            em.createNativeQuery("DELETE FROM resource_ports WHERE resource_id IN (SELECT id FROM resources WHERE name LIKE 'icanhazip-%')").executeUpdate();
+            em.createNativeQuery("DELETE FROM resources WHERE name LIKE 'icanhazip-%'").executeUpdate();
+            em.createNativeQuery("DELETE FROM sites WHERE name LIKE 'Partner-%'").executeUpdate();
+            em.createNativeQuery("DELETE FROM users WHERE email LIKE 'roundtrip-%@example.test'").executeUpdate();
+            em.createNativeQuery("DELETE FROM edge_hubs WHERE name LIKE 'Edge-%'").executeUpdate();
+            em.createNativeQuery("DELETE FROM webhooks WHERE url LIKE 'https://hooks.example.test/%'").executeUpdate();
+        });
+    }
+
     /** A recognisable value in every column group that has ever been lost. */
     private record Seed(String siteId, String resourceId, String portId, String userId, String peerId,
                         String webhookId, String edgeHubId, byte[] avatar) {}

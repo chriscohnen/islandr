@@ -66,6 +66,13 @@ export default defineComponent({
       savedRetention: "never",
       computedAllowedIpsPreview: "",
       sitesOutsideSupernetCount: 0,
+      supernetWide: "",
+      supernetNarrow: "",
+      // New-install suggestion for the VPN subnet: random, so installs differ.
+      subnetSuggestion: null,
+      suggestPrefixes: [24, 22, 20, 18],
+      suggestPrefix: 24,
+      suggestSeed: 0,
       allowedIpsPreviewTimer: null,
       encryptionKeyConfigured: false,
       // Switching dry-run off is the moment a hub that was adopted from an
@@ -197,7 +204,10 @@ export default defineComponent({
     // text and clicks Probe themselves. Silent on failure: this runs on every
     // visit until the admin saves, and a probe that can't succeed yet (e.g.
     // the interface isn't up) shouldn't nag on a page that isn't about that.
-    if (!this.meta.setupComplete) this.probeWg({ silent: true });
+    if (!this.meta.setupComplete) {
+      this.probeWg({ silent: true });
+      this.loadSubnetSuggestion();
+    }
     this.loadWebauthn();
   },
   watch: {
@@ -229,6 +239,22 @@ export default defineComponent({
           && this.probeResult.ipv6Cidr !== this.form.wgSubnet6;
     },
     _lang() { return locale.current; },
+    // Peers the configured IPv4 subnet holds (all addresses but network,
+    // broadcast and the hub's own); null while the field isn't a valid /n.
+    wgSubnetCapacity() {
+      const m = /\/(\d{1,2})$/.exec(this.form.wgSubnet || "");
+      const p = m ? Number(m[1]) : null;
+      return p !== null && p >= 8 && p <= 30 ? Math.pow(2, 32 - p) - 3 : null;
+    },
+    // Supernet suggestions not already in the field; wide = the whole private
+    // block, narrow = tightest around the current networks.
+    supernetChoices() {
+      const current = (this.form.splitSupernet || "").trim();
+      return [
+        { cidr: this.supernetWide, label: "settings.supernet_wide", hint: "settings.supernet_wide_hint" },
+        { cidr: this.supernetNarrow, label: "settings.supernet_narrow", hint: "settings.supernet_narrow_hint" },
+      ].filter(c => c.cidr && c.cidr !== current);
+    },
     // R-153: a managed cert with no auto-renewal can silently expire. Warn
     // inside a 30-day window; null outside it (including dummy/no-cert state).
     // "acme" mode renews itself (ADR-0019) but still shows this — a stalled
@@ -541,6 +567,28 @@ export default defineComponent({
       }
     },
 
+    formatCount(n) {
+      return Number(n).toLocaleString(locale.current === "de" ? "de-DE" : "en-GB");
+    },
+
+    // reroll = a different random subnet of the same size; otherwise the
+    // first pick (or the same one again after a size change keeps its seed).
+    async loadSubnetSuggestion(reroll) {
+      if (reroll || !this.suggestSeed) this.suggestSeed = Math.floor(Math.random() * 1e9) + 1;
+      try {
+        const params = new URLSearchParams({ prefix: this.suggestPrefix, seed: this.suggestSeed });
+        const res = await fetch("/api/v1/settings/subnet-suggestion?" + params.toString());
+        this.subnetSuggestion = res.ok ? await res.json() : null;
+      } catch (e) {
+        this.subnetSuggestion = null; // convenience only
+      }
+    },
+
+    pickSuggestPrefix(prefix) {
+      this.suggestPrefix = prefix;
+      this.loadSubnetSuggestion(true);
+    },
+
     scheduleAllowedIpsPreview() {
       clearTimeout(this.allowedIpsPreviewTimer);
       this.allowedIpsPreviewTimer = setTimeout(() => this.refreshAllowedIpsPreview(), 300);
@@ -563,6 +611,8 @@ export default defineComponent({
         const p = await res.json();
         this.computedAllowedIpsPreview = p.preview || "";
         this.sitesOutsideSupernetCount = p.sitesOutsideSupernetCount || 0;
+        this.supernetWide = p.supernetWide || "";
+        this.supernetNarrow = p.supernetNarrow || "";
       } catch (e) {
         // preview convenience only — ignore
       }
@@ -1147,13 +1197,34 @@ export default defineComponent({
           <div class="field">
             <label for="wgSubnet">{{ t('settings.field_subnet') }}</label>
             <input id="wgSubnet" class="input mono" v-model="form.wgSubnet" required placeholder="10.8.0.0/24" />
-            <div class="field-hint">{{ t('settings.hint_subnet') }}</div>
+            <div class="field-hint">{{ t('settings.hint_subnet') }}
+              <span v-if="wgSubnetCapacity !== null"> {{ t('settings.subnet_capacity', { n: formatCount(wgSubnetCapacity) }) }}</span>
+            </div>
           </div>
 
           <div class="field">
             <label for="wgSubnet6">{{ t('settings.field_subnet6') }}</label>
             <input id="wgSubnet6" class="input mono" v-model="form.wgSubnet6" placeholder="fd11::/64" />
             <div class="field-hint">{{ t('settings.hint_subnet6') }}</div>
+          </div>
+
+          <div v-if="!meta.setupComplete && subnetSuggestion" class="field field-full">
+            <label>{{ t('settings.subnet_suggest_title') }}</label>
+            <div style="padding: var(--space-3); background: var(--surface-2); border-radius: var(--radius-sm); display: flex; flex-direction: column; gap: var(--space-3)">
+              <div style="display: flex; gap: var(--space-2); flex-wrap: wrap">
+                <button v-for="p in suggestPrefixes" :key="p" type="button" class="btn btn-sm"
+                        :class="suggestPrefix === p ? 'btn-secondary' : 'btn-ghost'" @click="pickSuggestPrefix(p)">
+                  {{ t('settings.subnet_size_option', { prefix: p, n: formatCount(Math.pow(2, 32 - p) - 3) }) }}
+                </button>
+              </div>
+              <div style="display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap">
+                <span class="mono" style="font-size: var(--text-md)">{{ subnetSuggestion.cidr }}</span>
+                <span class="muted">{{ t('settings.subnet_capacity', { n: formatCount(subnetSuggestion.capacity) }) }}</span>
+                <button type="button" class="btn btn-ghost btn-sm" @click="loadSubnetSuggestion(true)">{{ t('settings.subnet_suggest_reroll') }}</button>
+                <button type="button" class="btn btn-secondary btn-sm" @click="form.wgSubnet = subnetSuggestion.cidr">{{ t('settings.subnet_suggest_adopt') }}</button>
+              </div>
+            </div>
+            <div class="field-hint">{{ t('settings.subnet_suggest_hint') }}</div>
           </div>
 
           <div class="field">
@@ -1271,6 +1342,13 @@ export default defineComponent({
             <label for="splitSupernet">{{ t('settings.field_split_supernet') }}</label>
             <input id="splitSupernet" class="input mono" v-model="form.splitSupernet" placeholder="10.0.0.0/8" />
             <div class="field-hint">{{ t('settings.hint_split_supernet') }}</div>
+            <div v-if="supernetChoices.length" class="field-hint" style="display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap">
+              <span>{{ t('settings.supernet_suggest') }}</span>
+              <button v-for="c in supernetChoices" :key="c.cidr" type="button" class="btn btn-ghost btn-sm"
+                      :title="t(c.hint)" @click="form.splitSupernet = c.cidr">
+                {{ t(c.label) }} <span class="mono" style="margin-left: var(--space-1)">{{ c.cidr }}</span>
+              </button>
+            </div>
           </div>
 
           <div v-if="form.allowedIpsMode === 'MANUAL'" class="field field-full">

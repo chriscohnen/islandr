@@ -22,7 +22,9 @@ Four delegated scopes, sent on every login:
 All four are **delegated** permissions, not application permissions. Islandr
 never acts without a signed-in user, so no application permission and no
 directory-wide role is needed. The app registration reads one user's own
-profile with that user's own token.
+profile with that user's own token. The one exception is the optional account
+status sync, which needs `User.Read.All` as an application permission — see
+[Switching people off when Entra blocks them](#switching-people-off-when-entra-blocks-them).
 
 A fifth scope, `offline_access`, is also requested. Islandr does not implement
 a refresh-token flow, so it is currently unused — it is asked for now so that
@@ -113,8 +115,45 @@ difference between "something is wrong" and "the secret expired":
 A field is reported as *not checked* when an earlier one already failed: with a
 tenant that does not resolve, nothing can be said about the client ID.
 
-These are the only requests Islandr makes to Microsoft outside a login, and
-they happen when you press the button — never on a timer.
+Outside a login, these are requests Islandr makes to Microsoft only when you
+press the button. The one thing that runs on a timer is the account status
+sync below, and it is off until you switch it on.
+
+## Switching people off when Entra blocks them
+
+A person blocked or deleted in Entra ID can no longer sign in to the portal, but
+the devices they already have keep tunnelling until someone disables them in
+Islandr as well. The account status sync closes that gap: on the Identity page,
+tick **Take the account status from Entra ID**.
+
+Islandr then asks Microsoft Graph every 5 minutes (5 to 60 are possible) whether
+each enabled, Microsoft-linked person is still enabled in Entra. A blocked or
+deleted account is disabled here with its devices, the same way a manual disable
+works; the audit log shows it as `user.disable` with `via: entra-sync`, and the
+`user.disabled` webhook fires.
+
+It needs one extra permission: **Microsoft Graph → Application permissions →
+`User.Read.All`**, with admin consent. That is broader than the login needs, which
+is why the sync is off by default. Without the permission, the run fails and
+changes nothing.
+
+What it will not do:
+
+- **Act on doubt.** A failed token, a Graph error or a missing permission ends the
+  run without touching anyone. Microsoft being unreachable never means "everyone
+  is gone".
+- **Apply a mass block.** If five or more accounts, and more than half of those
+  checked, come back blocked at once, Islandr records that and changes nothing:
+  that is almost always a setup problem, not a dismissal.
+- **Switch people back on.** Someone enabled again in Entra stays off in Islandr
+  until you enable them, and the enable dialog lets you pick which devices return.
+- **Guess at a deleted account.** A person who has not signed in since the sync
+  arrived is looked up by e-mail address; no match there may be a changed
+  address, so that person is left alone. The next sign-in stores the account's
+  object ID, and from then on a deletion is recognised.
+
+The page shows when the last comparison ran and how it went; **Compare now** runs
+one on the spot.
 
 ## When a login fails
 

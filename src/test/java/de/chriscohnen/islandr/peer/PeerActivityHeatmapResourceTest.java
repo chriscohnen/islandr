@@ -34,7 +34,9 @@ class PeerActivityHeatmapResourceTest {
     void wipe() {
         PeerDailyActivity.deleteAll();
         Peer.deleteAll();
-        User.deleteAll();
+        // Only the owners this class creates: the signed-in admin is a user row too, and
+        // deleting it after the extension has logged in turns the next request into a 401.
+        User.delete("email like 'owner-%@firma.de'");
     }
 
     @Transactional

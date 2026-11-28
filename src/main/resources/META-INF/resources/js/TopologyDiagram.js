@@ -1185,6 +1185,20 @@ export default defineComponent({
       this.edgeHubTooltip = { ...this.edgeHubTooltip, x: event.clientX - rect.left + 14, y: event.clientY - rect.top - 10 };
     },
     hideEdgeHubTooltip() { this.edgeHubTooltip = null; },
+    // edge-online-status: an enabled edge is "online" only while its agent keeps reporting. The
+    // portal passes no reportState (null) and keeps the plain enabled/disabled wording.
+    edgeHubStateText(hub) {
+      if (!hub.enabled) return t("topology.edge_hub_disabled");
+      if (hub.reportState === "STALE") return t("edge_hubs.state_stale");
+      if (hub.reportState === "NEVER") return t("edge_hubs.sync_never");
+      if (hub.reportState === "ONLINE") return t("edge_hubs.state_online");
+      return t("topology.edge_hub_enabled");
+    },
+    edgeHubRingStyle(hub) {
+      if (!hub.enabled || hub.reportState === "NEVER") return "stroke: var(--fg3); stroke-width:2";
+      if (hub.reportState === "STALE") return "stroke: var(--warning-fg); stroke-width:2.5; stroke-dasharray: 5 4";
+      return "stroke: var(--status-ok); stroke-width:2.5";
+    },
     gatewayRingStyle(item) {
       if (item.expanded) return "stroke: var(--accent); stroke-width: 3";
       return item.gateway.gatewayOnline
@@ -1448,11 +1462,9 @@ export default defineComponent({
             <circle cx="65" cy="33" r="9" />
           </g>
           <circle fill="none" :r="EDGE_HUB_R"
-                  :style="item.hub.enabled ? 'stroke: var(--status-ok); stroke-width:2.5' : 'stroke: var(--fg3); stroke-width:2'" />
+                  :style="edgeHubRingStyle(item.hub)" />
           <text class="hub-label" :y="EDGE_HUB_R + 15">{{ item.hub.name }}</text>
-          <text class="hub-endpoint" :y="EDGE_HUB_R + 28">
-            {{ item.hub.enabled ? t('topology.edge_hub_enabled') : t('topology.edge_hub_disabled') }}
-          </text>
+          <text class="hub-endpoint" :y="EDGE_HUB_R + 28">{{ edgeHubStateText(item.hub) }}</text>
         </g>
 
         <!-- edge-hub-radial-topology: peers that dial an edge hub, fanned
@@ -1770,9 +1782,9 @@ export default defineComponent({
           {{ edgeHubTooltip.hub.name }}
         </div>
         <div style="font-size: var(--text-xs); color: var(--fg2)">
-          <span :style="edgeHubTooltip.hub.enabled ? 'color:var(--status-ok)' : 'color:var(--fg3)'"
-                style="font-size:9px">{{ edgeHubTooltip.hub.enabled ? '●' : '○' }}</span>
-          {{ edgeHubTooltip.hub.enabled ? t('topology.edge_hub_enabled') : t('topology.edge_hub_disabled') }}
+          <span :style="edgeHubTooltip.hub.enabled && edgeHubTooltip.hub.reportState !== 'STALE' && edgeHubTooltip.hub.reportState !== 'NEVER' ? 'color:var(--status-ok)' : 'color:var(--fg3)'"
+                style="font-size:9px">{{ edgeHubTooltip.hub.enabled && edgeHubTooltip.hub.reportState !== 'STALE' ? '●' : '○' }}</span>
+          {{ edgeHubStateText(edgeHubTooltip.hub) }}
         </div>
       </div>
     </div>

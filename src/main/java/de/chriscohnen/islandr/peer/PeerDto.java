@@ -81,8 +81,20 @@ public final class PeerDto {
             // peers-list-at-a-glance: start of the current connected stretch,
             // so a list can show a duration instead of a bare timestamp. null
             // when unknown — see Peer.connectedSince.
-            java.time.Instant connectedSince
+            java.time.Instant connectedSince,
+            // myaccess-stale-config-hint: the hub would put networks into this device's
+            // configuration that the one it was handed lacks. Set by listMine() only.
+            boolean configStale
     ) {
+        public Response withConfigStale(boolean stale) {
+            return new Response(id, userId, name, publicKey, assignedIp, assignedIpv6, enabled, lastSeenAt,
+                    lastSeenEndpoint, connectionStatus, totalRxBytes, totalTxBytes, createdAt, updatedAt, type,
+                    siteAllowedCidrs, deviceType, hasPresharedKey, keyRotatedAt, pskRotatedAt, mtu,
+                    persistentKeepalive, includeDns, lat, lng, locationLabel, validUntil, enabledSource,
+                    deletionRequestedAt, isRoadwarrior, dnsFqdn, activeShareCount, edgeHubId, edgeHubName,
+                    connectedSince, stale);
+        }
+
         public static Response from(Peer p) {
             return from(p, null, 0, null);
         }
@@ -108,7 +120,7 @@ public final class PeerDto {
                     p.lat, p.lng, p.locationLabel,
                     p.validUntil, p.enabledSource, p.deletionRequestedAt,
                     p.isRoadwarrior, dnsFqdn, activeShareCount, p.edgeHubId, edgeHubName,
-                    p.connectedSince);
+                    p.connectedSince, false);
         }
     }
 

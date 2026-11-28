@@ -129,6 +129,14 @@ public class Peer extends PanacheEntityBase {
     @Column(name = "edge_hub_id", length = 36)
     public String edgeHubId;
 
+    /**
+     * myaccess-stale-config-hint: fingerprint of the AllowedIPs in the last configuration the
+     * hub produced for this peer (see {@code PeerService#markConfigIssued}). null = none since
+     * the column exists, so no hint rather than a false alarm on every existing device.
+     */
+    @Column(name = "config_allowed_ips_hash", length = 64)
+    public String configAllowedIpsHash;
+
     /** Cosmetic device category for client peers: laptop, desktop, mobile, tablet, server, other.
      *  NULL for site peers and legacy rows. */
     @Column(name = "device_type", length = 16)

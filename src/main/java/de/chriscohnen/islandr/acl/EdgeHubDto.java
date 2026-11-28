@@ -40,13 +40,16 @@ public final class EdgeHubDto {
             Instant lastAppliedAt,
             String planRejected,
             Integer skippedPeers,
-            String agentVersion
+            String agentVersion,
+            // edge-online-status: ONLINE | STALE | NEVER, see EdgeHub#reportState
+            String reportState
     ) {
         public static Response from(EdgeHub e, int siteCount) {
             return new Response(e.id, e.name, e.enabled, e.lat, e.lng,
                     e.locationLabel, e.endpoint, e.serverPublicKey, e.dnsServerIp, e.canServePeers(),
                     siteCount, e.createdAt, e.updatedAt,
-                    e.lastSyncAt, e.lastPlanSerial, e.lastAppliedAt, e.planRejected, e.skippedPeers, e.agentVersion);
+                    e.lastSyncAt, e.lastPlanSerial, e.lastAppliedAt, e.planRejected, e.skippedPeers, e.agentVersion,
+                    e.reportState(java.time.Instant.now()));
         }
     }
 

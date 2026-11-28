@@ -62,6 +62,12 @@ public class User extends PanacheEntityBase {
     @Column(name = "oidc_subject", length = 255)
     public String oidcSubject;
 
+    /** Microsoft Graph object id of the linked Entra account ({@code oid} claim), kept so the
+     *  account status can be looked up (entra-auto-disable). Null until the first sign-in after
+     *  the sync arrived; the sync then finds the account by e-mail address and stores it. */
+    @Column(name = "oidc_object_id", length = 36)
+    public String oidcObjectId;
+
     /** Only set when {@link #oidcProvider} is {@code "custom"} — which
      *  admin-configured generic OIDC provider (issue #69) this user is
      *  linked to. Null for local/microsoft/google users. */

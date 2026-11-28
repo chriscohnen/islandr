@@ -381,15 +381,16 @@ export default defineComponent({
       </thead>
       <tbody>
         <tr v-for="s in sortedSites" :key="s.id">
-          <!-- sites-kind-badge: the same corner flags as the peers table — a partner top-left, a
-               network at an edge hub bottom-left — expanding into a labelled ribbon on hover or
-               focus. An ordinary network on the central hub carries nothing. -->
+          <!-- sites-kind-badge: the same corner flags as the peers table, expanding into a labelled
+               ribbon on hover or focus — but both top-left (.at-top): a site is a partner or at an
+               edge hub, never both, and flags of neighbouring rows must not meet at the border.
+               An ordinary network on the central hub carries nothing. -->
           <td class="peer-name-cell">
             <span v-if="s.kind === 'external'" class="rw-flag" tabindex="0" role="note"
                   :aria-label="t('sites.kind_badge_partner') + ' — ' + t('sites.kind_external_title')">
               <span class="rw-band" aria-hidden="true">{{ t('sites.kind_badge_partner') }}</span>
             </span>
-            <span v-else-if="s.edgeHubId" class="edge-flag" tabindex="0" role="note"
+            <span v-else-if="s.edgeHubId" class="edge-flag at-top" tabindex="0" role="note"
                   :aria-label="t('sites.kind_badge_edge', { hub: s.edgeHubName || s.edgeHubId })">
               <span class="edge-band" aria-hidden="true">{{ t('sites.kind_badge_edge', { hub: s.edgeHubName || s.edgeHubId }) }}</span>
             </span>

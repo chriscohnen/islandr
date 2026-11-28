@@ -29,6 +29,7 @@ public class OidcProviderResource {
     @Inject OidcProviderService svc;
     @Inject AuditService audit;
     @Inject MicrosoftConfigCheck msCheck;
+    @Inject EntraAccountSync accountSync;
 
     @GET
     public List<OidcProviderDto.Response> listAll(@Context ContainerRequestContext ctx) {
@@ -119,6 +120,29 @@ public class OidcProviderResource {
     }
 
     /**
+     * Runs the Entra account-status comparison now instead of waiting for the interval
+     * (entra-auto-disable), so an admin can see it work right after switching it on. Answers 409
+     * while the sync is off or lacks tenant, client ID or secret.
+     */
+    @POST
+    @Path("/{key}/sync")
+    @Consumes(MediaType.WILDCARD)
+    public EntraAccountSync.Result sync(@Context ContainerRequestContext ctx, @PathParam("key") String key) {
+        AuthContext actor = Auth.requireAdmin(ctx);
+        if (!OidcProvider.MICROSOFT.equals(svc.get(key).providerKey)) {
+            throw new jakarta.ws.rs.BadRequestException("the account sync is only available for the microsoft provider");
+        }
+        EntraAccountSync.Result result = accountSync.run();
+        if (result == null) {
+            throw new jakarta.ws.rs.WebApplicationException(
+                    "the account sync is off or incomplete", jakarta.ws.rs.core.Response.Status.CONFLICT);
+        }
+        audit.logEvent(actor.principal(), "oidc_provider.sync", "OidcProvider:" + key, Map.of(
+                "providerKey", key, "result", result.status(), "disabled", String.valueOf(result.disabled())));
+        return result;
+    }
+
+    /**
      * The redirect URI Islandr will actually send. Built the same way
      * {@code OidcAuthResource.absoluteCallbackUri} builds it — the check is
      * worthless if it probes a different string than the login does.
@@ -139,6 +163,8 @@ public class OidcProviderResource {
         m.put("clientSecretSet", p.clientSecret != null && !p.clientSecret.isBlank());
         m.put("tenantId", p.tenantId == null ? "" : p.tenantId);
         m.put("allowedDomains", p.allowedDomains == null ? "" : p.allowedDomains);
+        m.put("syncAccountStatus", p.syncAccountStatus);
+        m.put("syncIntervalMinutes", p.syncIntervalMinutes);
         return m;
     }
 

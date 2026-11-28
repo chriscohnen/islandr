@@ -215,7 +215,10 @@ public class ResourceService {
                 req.rdpClipboard(), req.rdpFileTransfer(), req.rdpAccessMode());
         applyReservationConfig(p, req);
         p.linkHost = checkedLinkHost(r, req.linkHost());
+        p.defaultUser = checkedDefaultUser(req);
+        p.alsoSftp = checkedAlsoSftp(req);
         p.persist();
+        applyLinks(p, r, req);
         return p;
     }
 
@@ -244,7 +247,42 @@ public class ResourceService {
         p.rdpAccessMode = req.rdpAccessMode() != null ? req.rdpAccessMode() : "native";
         applyReservationConfig(p, req);
         p.linkHost = checkedLinkHost(get(p.resourceId), req.linkHost());
+        p.defaultUser = checkedDefaultUser(req);
+        p.alsoSftp = checkedAlsoSftp(req);
+        applyLinks(p, get(p.resourceId), req);
         return p;
+    }
+
+    /**
+     * port-multi-links: replaces the port's further links when the request carries a list (null =
+     * leave them as they are, so an older client that does not know the field changes nothing).
+     * Only a web port keeps links: the scheme comes from the port, and nothing else has one.
+     * Each host is checked like the port's own link host.
+     */
+    private void applyLinks(ResourcePort p, Resource r, ResourceDto.PortRequest req) {
+        boolean web = "HTTP".equalsIgnoreCase(p.protocol) || "HTTPS".equalsIgnoreCase(p.protocol);
+        if (req.links() == null && web) return;
+        ResourcePortLink.delete("portId", p.id);
+        if (!web || req.links() == null) return;
+        int position = 0;
+        for (ResourceDto.PortLinkRequest l : req.links()) {
+            String host = l.host() == null || l.host().isBlank() ? null : checkedLinkHost(r, l.host());
+            String path = l.path() == null || l.path().isBlank() ? null : l.path().strip();
+            ResourcePortLink.createNew(p.id, l.label().strip(), host, path, position++).persist();
+        }
+    }
+
+    /** port-also-sftp: only an SSH port can offer SFTP too; for any other protocol the flag is dropped. */
+    private static boolean checkedAlsoSftp(ResourceDto.PortRequest req) {
+        return Boolean.TRUE.equals(req.alsoSftp()) && "SSH".equalsIgnoreCase(req.protocol());
+    }
+
+    /** ssh-default-user: only an SSH or SFTP port carries a login name; blank means none. */
+    private static String checkedDefaultUser(ResourceDto.PortRequest req) {
+        String user = req.defaultUser() == null ? "" : req.defaultUser().strip();
+        String protocol = req.protocol() == null ? "" : req.protocol().toLowerCase(java.util.Locale.ROOT);
+        boolean takesUser = protocol.equals("ssh") || protocol.equals("sftp");
+        return takesUser && !user.isEmpty() ? user : null;
     }
 
     /**

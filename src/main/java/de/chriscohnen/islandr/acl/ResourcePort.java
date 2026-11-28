@@ -56,6 +56,16 @@ public class ResourcePort extends PanacheEntityBase {
     @Column(name = "path_prefix", length = 255)
     public String pathPrefix;
 
+    /** ssh-default-user: the login name the portal's SSH/SFTP link carries, or null. A name
+     *  only — never a password or key. Kept only on SSH and SFTP ports, see ResourceService. */
+    @Column(name = "default_user", length = 64)
+    public String defaultUser;
+
+    /** port-also-sftp: an SSH port also offers an SFTP link (one port, one firewall opening, two
+     *  ways in). Kept only on SSH ports, see ResourceService. */
+    @Column(name = "also_sftp", nullable = false, columnDefinition = "INTEGER")
+    public boolean alsoSftp;
+
     /** resource-links-by-name: per-port override of the portal's link host.
      *  Null = follow the global switch, "ip" = the IP, otherwise one of the
      *  resource's own DNS labels. */

@@ -37,6 +37,7 @@ public class UserResource {
     @Inject AuditService audit;
     @Inject RulesetService rulesets;
     @Inject UserAccessService access;
+    @Inject de.chriscohnen.islandr.webhook.WebhookDispatcher webhooks;
     @Inject UserEvents events;
     @Inject de.chriscohnen.islandr.crypto.PasswordHasher passwordHasher;
     @Inject de.chriscohnen.islandr.auth.SessionService sessions;
@@ -171,6 +172,13 @@ public class UserResource {
         events.enabledChanged(u, a.principal(), UserEvents.SOURCE_LOCAL);
         if (!wanted) {
             access.withdrawPeerAccess(u.id);
+        } else {
+            for (de.chriscohnen.islandr.peer.Peer p : access.restorePeerAccess(u.id, body.restorePeerIds())) {
+                audit.logEvent(a.principal(), "peer.enable", "Peer:" + p.name + " (" + p.id + ")",
+                        Map.of("name", p.name, "assignedIp", p.assignedIp, "reason", "user enabled"));
+                webhooks.publish(de.chriscohnen.islandr.webhook.WebhookEventType.PEER_ENABLED,
+                        a.principal(), "Peer:" + p.id, Map.of("peerId", p.id, "name", p.name));
+            }
         }
         return UserDto.Response.from(u);
     }

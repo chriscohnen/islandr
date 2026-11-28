@@ -5,17 +5,6 @@ import de.chriscohnen.islandr.proxy.ProxyResponse;
 import de.chriscohnen.islandr.proxy.ProxyUnavailableException;
 import org.jboss.logging.Logger;
 
-import javax.crypto.KeyAgreement;
-import java.math.BigInteger;
-import java.security.GeneralSecurityException;
-import java.security.KeyFactory;
-import java.security.PrivateKey;
-import java.security.PublicKey;
-import java.security.SecureRandom;
-import java.security.spec.NamedParameterSpec;
-import java.security.spec.XECPrivateKeySpec;
-import java.security.spec.XECPublicKeySpec;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,10 +35,9 @@ import java.util.Map;
 public class SocketWgAdapter implements WgAdapter {
 
     private static final Logger LOG = Logger.getLogger(SocketWgAdapter.class);
-    private static final BigInteger CURVE25519_BASEPOINT_U = BigInteger.valueOf(9);
 
     private final ProxyClient client;
-    private final SecureRandom random = new SecureRandom();
+    private final WgKeys keys = new WgKeys();
 
     public SocketWgAdapter(ProxyClient client) {
         this.client = client;
@@ -59,39 +47,17 @@ public class SocketWgAdapter implements WgAdapter {
 
     @Override
     public Keypair genKeypair() {
-        byte[] scalar = new byte[32];
-        random.nextBytes(scalar);
-        String privateKey = Base64.getEncoder().encodeToString(scalar);
-        return new Keypair(privateKey, derivePublicKey(privateKey));
+        return keys.genKeypair();
     }
 
     @Override
     public String derivePublicKey(String privateKey) {
-        if (privateKey == null || privateKey.isBlank()) {
-            throw new WgException("derivePublicKey: empty private key");
-        }
-        byte[] scalar = Base64.getDecoder().decode(privateKey);
-        try {
-            KeyFactory kf = KeyFactory.getInstance("XDH");
-            PrivateKey priv = kf.generatePrivate(new XECPrivateKeySpec(NamedParameterSpec.X25519, scalar));
-            PublicKey basepoint = kf.generatePublic(new XECPublicKeySpec(NamedParameterSpec.X25519, CURVE25519_BASEPOINT_U));
-
-            KeyAgreement ka = KeyAgreement.getInstance("XDH");
-            ka.init(priv);
-            ka.doPhase(basepoint, true);
-            // X25519(scalar, basepoint) is exactly the WireGuard public key, RFC 7748
-            // little-endian encoding — the same bytes generateSecret returns.
-            return Base64.getEncoder().encodeToString(ka.generateSecret());
-        } catch (GeneralSecurityException e) {
-            throw new WgException("X25519 public-key derivation failed", e);
-        }
+        return keys.derivePublicKey(privateKey);
     }
 
     @Override
     public String genPsk() {
-        byte[] psk = new byte[32];
-        random.nextBytes(psk);
-        return Base64.getEncoder().encodeToString(psk);
+        return keys.genPsk();
     }
 
     // ── privileged ops (through the proxy) ───────────────────────────────────
