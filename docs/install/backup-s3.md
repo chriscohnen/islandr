@@ -52,6 +52,20 @@ On the new instance, open **Backup → Restore**, tick *Give the bucket's detail
 
 A wrong or mistyped key is refused and changes nothing; the file is checked before any data is imported. The key tolerates spaces, dashes and capitals.
 
+## Keep the hub's own WireGuard key yourself
+
+The backup does not hold the hub's WireGuard private key. Islandr never reads it: it lives on the host, in `/etc/wireguard`, and Islandr knows only the public half. Every device configuration carries that public key, so a replacement server with a new key makes every device configuration useless, and each person needs a new one.
+
+The key never changes, so one copy is enough. Save it once, next to the backup key, in a place that survives this server (a password manager, for example):
+
+```
+sudo cat /etc/wireguard/wg0.key
+```
+
+(Replace `wg0` with your interface name. The path is the one you chose when you set up the interface.) Whoever holds this key can pose as your hub to every device, so treat it like the backup key and keep it out of the bucket.
+
+If the server is lost: set up the new one with the same key and the same host name, then restore the backup. Devices connect again without a new configuration.
+
 ## What is in a backup
 
 A backup holds every table of the configuration, column for column: users (with their local password hashes and avatars), peers, networks (including whether one is external), resources with their DNS names and ports, roles and all grants, webhooks, edge hubs, API keys, identity providers, passkeys and the settings.

@@ -1275,11 +1275,11 @@ export default defineComponent({
               {{ p.name }}
             </span>
             <!-- myaccess-stale-config-hint: this device's .conf predates networks it should reach -->
-            <div v-if="p.configStale" style="margin-top: var(--space-1)">
+            <div v-if="p.configStale && p.enabled" style="margin-top: var(--space-1)">
               <button type="button" class="btn btn-ghost btn-sm" style="padding-left: 0" @click="openReshow(p.id)">
                 <Icon name="download" :size="13" />{{ t('myaccess.stale_config') }}
               </button>
-              <div class="muted" style="font-size: var(--text-xs)">{{ t('myaccess.stale_config_hint') }}</div>
+              <div class="field-hint">{{ t('myaccess.stale_config_hint') }}</div>
             </div>
           </td>
           <td class="mono">

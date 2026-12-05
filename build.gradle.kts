@@ -102,7 +102,7 @@ dependencies {
 // broke a Vert.x GraalVM substitution while the JVM tests passed.
 
 group = "de.chriscohnen.islandr"
-version = "1.6.0-rc.1"
+version = "1.6.0"
 
 java {
     sourceCompatibility = JavaVersion.VERSION_25
@@ -111,6 +111,12 @@ java {
 
 tasks.withType<Test> {
     systemProperty("java.util.logging.manager", "org.jboss.logmanager.LogManager")
+    // A failed test says why in the CI log. Without this Gradle prints only the exception type
+    // ("AssertionError at X.java:283"), and the message of a flaky failure is gone with the runner.
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
     finalizedBy(tasks.jacocoTestReport)
 }
 

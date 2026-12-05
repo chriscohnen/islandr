@@ -71,8 +71,6 @@ public final class ProtocolDetector {
      *  instead of a doomed wait for a banner that is never coming. */
     private static final int BANNER_WAIT_MS = 300;
 
-    private static final Pattern TITLE =
-            Pattern.compile("<title>\\s*(.*?)\\s*</title>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern CN = Pattern.compile("CN=([^,]+)");
 
     private ProtocolDetector() {}
@@ -243,9 +241,9 @@ public final class ProtocolDetector {
     }
 
     private static String extractTitle(String httpResponse) {
-        Matcher m = TITLE.matcher(httpResponse);
-        if (!m.find()) return null;
-        String title = m.group(1).replaceAll("[\\p{Cntrl}]", " ").replaceAll("\\s+", " ").trim();
+        String raw = Markup.between(httpResponse, "<title>", "</title>");
+        if (raw == null) return null;
+        String title = raw.replaceAll("[\\p{Cntrl}]", " ").replaceAll("\\s+", " ").trim();
         if (title.length() > 120) title = title.substring(0, 120).trim();
         return title.isBlank() ? null : title;
     }

@@ -23,7 +23,7 @@ Peers, users, group-based ACLs and a self-service portal — one native binary, 
 ---
 
 > [!NOTE]
-> **1.5.0 is out — a partner with several fixed addresses, user events for your other systems, and a dashboard that shows more.** One external network now carries several address ranges, each routed and masqueraded through the hub; webhooks announce when a user is created, changed, enabled, disabled or deleted; the dashboard draws partners with an arrow from the hub, shows a DNS history and keeps an expanded network in view; and the Atlas shows what a role gets across a whole network, lets you take it back and finds a grant by search. **Edge hubs** are still groundwork and **not usable yet** (the software at the edge does not exist). Read the release notes before upgrading — Islandr drives WireGuard and nftables directly (`wg set`, `ip link`, `nft`).
+> **1.6.0 is out — Entra ID can switch people off, Settings proposes your networks, and "My access" does more with a port.** An account blocked or deleted in Entra ID can now be switched off here too, with its devices, by an optional comparison with Microsoft Graph; Settings suggests a split-tunnel supernet and a random VPN subnet that says how many peers it holds; an SSH port can carry a default user and offer SFTP, and a web port can list several links; "My access" tells a user when a device holds an out-of-date configuration; and an edge hub shows whether its agent is reporting. **Edge hubs** are still groundwork and **not usable yet** (the software at the edge does not exist). Read the release notes before upgrading — Islandr drives WireGuard and nftables directly (`wg set`, `ip link`, `nft`).
 > Feedback is what moved it here, and it is still what moves it on. If you hit a rough edge, [open an issue](https://github.com/chriscohnen/islandr/issues).
 
 <p align="center">
@@ -211,6 +211,20 @@ Full setup (systemd unit, WireGuard config, nftables): [docs/install.md](docs/in
 
 ## Status & roadmap
 
+**1.6.0 — Entra ID can switch people off, Settings proposes your networks, and "My access" does more with a port.**
+Blocking or deleting someone in Entra ID used to stop only their sign-in to the portal; their
+devices kept tunnelling until an admin disabled them here too. An optional comparison with
+Microsoft Graph, off by default, now disables such a person with their devices. It changes nothing
+when Microsoft cannot be reached or when most accounts come back blocked at once. Settings
+suggests a split-tunnel supernet for your internal networks (a wide one and a narrow one) and,
+on a new install, a random VPN subnet in four sizes with its room for peers; the VPN subnet drops
+out of a client's AllowedIPs when the supernet already covers it. A port can carry a default user
+for SSH and SFTP, SFTP can share the SSH port, and a web port can list further links; "My access"
+copies the command and opens a link by IP on Alt+click. It also tells a user when a device holds a
+configuration older than the networks it should reach. A peer on the WireGuard interface that
+Islandr does not know is reported once to the administrator, and an edge hub shows whether its
+agent is still reporting.
+
 **1.5.0 — partners with several addresses, user events, and a dashboard that shows more.**
 An external network — a partner's public range that only admits fixed source addresses — can now
 carry up to 16 address ranges instead of one site per range. Each is routed to devices,
@@ -253,6 +267,20 @@ sites; do not plan an office around it.
 
 The full feature inventory — everything that works today, grouped by area —
 lives in [docs/features.md](docs/features.md).
+
+### What's new in 1.6.0
+
+Full notes: [CHANGELOG.md](CHANGELOG.md) · binaries and checksums:
+[GitHub releases](https://github.com/chriscohnen/islandr/releases).
+
+- **Entra ID can switch people off** — an optional comparison with Microsoft Graph disables an account that is blocked or deleted there, with its devices; off by default, every 5 to 60 minutes, needs `User.Read.All` ([setup](docs/install/identity-microsoft365.md#switching-people-off-when-entra-blocks-them))
+- **Suggestions in Settings** — a split-tunnel supernet for your internal networks (wide or narrow) and, on a new install, a random VPN subnet that says how many peers it holds; the VPN subnet is left out of AllowedIPs when the supernet covers it
+- **More from a port** — a default user for SSH and SFTP (Shift+click opens it without), SFTP on the SSH port, and further links on a web port, each a name and a path
+- **"My access"** — copy buttons for the `ssh` and `sftp` commands, Alt+click opens a link by IP, and a hint when a device holds a configuration older than the networks it should reach
+- **Enabling a user** lists their switched-off devices and lets you choose which come back
+- **Unknown peers are reported** — a peer on the WireGuard interface that Islandr did not add is reported once, in the audit log and as the webhook event `wg.unmanaged_peer`
+- **Edge hubs show whether the agent is reporting** — online, no current report, or no report yet
+- **Your own copy of the hub's key** — the backup guide now says to keep the hub's WireGuard key yourself, outside the backup ([docs/install/backup-s3.md](docs/install/backup-s3.md#keep-the-hubs-own-wireguard-key-yourself))
 
 ### What's new in 1.5.0
 

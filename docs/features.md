@@ -8,11 +8,15 @@ specific need. The short version of what the product *is* lives in the
 **Authentication & identity**
 - Local admin (ENV-bootstrapped) *and* per-user local passwords (PBKDF2) — no external IdP required
 - OIDC: Microsoft 365 / Entra ID and Google, fully GUI-configurable at runtime without a restart; one provider active at a time; an existing account links on first sign-on only by a verified e-mail address, and an admin can release a link, e.g. after switching provider
+- **Account status from Entra ID (optional)** — a blocked or deleted Entra account is disabled here too, with its devices, by a comparison with Microsoft Graph every 5 to 60 minutes; off by default, needs `User.Read.All`, changes nothing on an error or a mass block, never switches anyone back on
 - Avatars: MS Graph photo → Google picture → Gravatar (opt-in) → deterministic initials
 - **Security keys for the local recovery admin** — a "sign in with a security key" button next to the password on the login screen, registered and managed from Settings; issues the same session a password does, offered alongside it and never instead of it, several authenticators can be registered. A credential binds to a name, so a hub reached by IP cannot use them. If every authenticator is lost, `ISLANDR_WEBAUTHN_RESET=true` plus a restart clears them, audit-logged ([ADR-0028](adr/0028-webauthn-library-and-integration.md), [#67](https://github.com/chriscohnen/islandr/issues/67))
 
 **Users, peers & devices**
 - Users with roles, plus a default **Everyone** role every user belongs to
+- **Enabling a disabled user** lists their switched-off devices and lets you choose which ones come back; none returns on its own
+- **A stale-configuration hint** — "My access" tells a user when a device holds a configuration older than the networks it should reach, and offers the new one
+- **Unknown peers are reported** — a peer that appears on the WireGuard interface without Islandr knowing it is reported once to the administrator, in the audit log and as the webhook event `wg.unmanaged_peer`
 - Peers: client and site types, IPv4 with optional **IPv6 dual-stack**, IP suggestion, CIDR-overlap validation, per-peer MTU
 - Server-side keypairs or admin-imported public keys; **private-key retention** in three modes — `never` (default), `plaintext`, `encrypted` (AES-256-GCM)
 - QR code + `.conf` download as a one-time secret; **import existing peers** from a live `wg0`
@@ -51,6 +55,7 @@ specific need. The short version of what the product *is* lives in the
 **Edge hubs**
 - **A second WireGuard hub at a remote site** — devices there dial the edge and reach the local network without their traffic crossing the world to the central hub and back. Users, roles, ACLs and the audit log stay on the central hub; the edge terminates tunnels, it does not hold policy
 - **Off until switched on**, in the network settings. An installation with one hub never sees the concept: no menu entry, no selector, no extra column. The switch cannot be turned off again while edge hubs still exist
+- **Shows whether the agent is reporting** — online, no current report (older than two minutes) or no report yet, in the edge hub list, the dashboard topology and the world map
 - **A peer belongs to exactly one hub**, named when it is created and immutable afterwards. Someone who works at two locations gets one device entry per location, each with its own key and address — which is also what keeps a compromised location from being a key to anywhere else, and what keeps the same address off two hubs at once
 - **An edge peer's configuration points at its edge** — that edge's endpoint and server key, and routes for only the networks it serves. The split-tunnel supernet is left out for such a peer, since at an edge it would route the other hubs' networks into a tunnel that cannot deliver them
 - **An edge names the resolver its peers should use**, or none at all. The central hub's resolver is not reachable from an edge unless an operator built that path themselves, so it is never inherited
@@ -71,11 +76,13 @@ running an office on. What is missing is tracked as `edge-plan-peers` and
 - Users enrol their own devices: platform → QR + `.conf` → first handshake. Key rotation, device list, access overview. Admins can switch it off
 - **Own topology, geo-map, and activity heatmap** — the same visualisations the admin dashboard has, scoped to what the logged-in user can actually see; the heatmap uses a GitHub-contributions layout (weekday × week) instead of the admin's peers × days table ([#43](https://github.com/chriscohnen/islandr/issues/43))
 - **Quicklaunch** on granted resources: HTTP/HTTPS (with optional path prefix), RDP, VNC, SSH, SFTP, SMB, and IPP printer install via native URI handlers
+- **A default user and more links on a port** — an SSH or SFTP port can carry a default account (Shift+click opens the link without it), SFTP can share the SSH port, a web port can list further links (a name and a path each), Alt+click opens a link by IP instead of its name, and the `ssh` and `sftp` commands can be copied
 - **Browser-based RDP** (IronRDP WASM) — no client to install, ACL-gated, with per-port clipboard and file-transfer toggles and an optional `web-only` mode
 - Platform-detected WireGuard client setup guide on first visit
 
 **Operations**
 - **Built-in TLS termination** — starts on a placeholder certificate, hot-swaps to your uploaded one at runtime, no reverse proxy required ([ADR-0015](adr/0015-builtin-tls-termination.md))
+- **Network suggestions in Settings** — a split-tunnel supernet for your internal networks (wide or narrow, applied with one click) and, on a new install, a random VPN subnet in four sizes that says how many peers it holds; the VPN subnet is left out of AllowedIPs when the supernet already covers it
 - **Automatic Let's Encrypt certificates** — set a domain and islandr requests, installs, and renews the certificate itself via a hand-rolled ACME client ([ADR-0019](adr/0019-acme-hand-rolled-client.md))
 - **DNS-01 challenge** as an alternative to HTTP-01, including a manual no-API-token mode for registrars without a supported DNS API ([ADR-0020](adr/0020-dns01-challenge-with-manual-mode.md), [#41](https://github.com/chriscohnen/islandr/issues/41))
 - **CSR generation for the Origin Certificate** — generate a private key + certificate signing request in-app instead of shelling out to `openssl` ([#42](https://github.com/chriscohnen/islandr/issues/42))

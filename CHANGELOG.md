@@ -14,6 +14,7 @@ Where a change has a rationale worth reading before you rely on it, the linked A
 - Changed: the VPN subnet is left out of the clients' AllowedIPs when the split-tunnel supernet already covers it
 - Added: Settings suggests a split-tunnel supernet for your internal networks, a wide one (the whole private block) and a narrow one, each applied with one click; partner networks outside private space are left out of it
 - Added: on a new install Settings suggests a VPN subnet, picked at random from 10.0.0.0/8 so installs differ and clear of common router and VPN ranges, in four sizes up to 16,381 peers; every subnet field now says how many peers it holds
+- Added: "My access" has copy buttons for the `ssh` and `sftp` commands next to an SSH or SFTP entry, and Alt+click opens a link by IP address instead of its name (combinable with Shift for no user)
 - Added: an SSH port can also offer SFTP, so "My access" shows both links for the one port (SFTP runs over SSH, so the firewall opening stays one)
 - Added: a web port (HTTP or HTTPS) can list further links, each a name and a path, so several applications behind one address and port appear in "My access" as separate entries
 - Added: an SSH or SFTP port can carry a default user; the link in "My access" then signs in as that account, and Shift+click opens it without a user
