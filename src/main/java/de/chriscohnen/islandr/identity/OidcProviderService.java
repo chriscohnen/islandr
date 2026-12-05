@@ -84,8 +84,10 @@ public class OidcProviderService {
         if (p.clientId == null || p.clientId.isBlank()) {
             throw new BadRequestException("clientId is required to enable " + p.providerKey);
         }
-        if (p.clientSecret == null || p.clientSecret.isBlank()) {
-            throw new BadRequestException("clientSecret is required to enable " + p.providerKey);
+        if (!ClientAuth.hasCredential(p)) {
+            throw new BadRequestException(ClientAuth.usesCertificate(p)
+                    ? "a certificate is required to enable " + p.providerKey
+                    : "clientSecret is required to enable " + p.providerKey);
         }
         if (p.isMicrosoft() && (p.tenantId == null || p.tenantId.isBlank())) {
             throw new BadRequestException("tenantId is required to enable microsoft (single-tenant)");

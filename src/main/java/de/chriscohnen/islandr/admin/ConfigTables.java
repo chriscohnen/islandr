@@ -68,6 +68,15 @@ public class ConfigTables {
             "tls_mode", "tls_cert_pem", "tls_key_pem", "tls_cert_path", "tls_key_path",
             "trusted_proxies", "client_ip_header");
 
+    /**
+     * The hub's certificate for Microsoft Entra ID and the method that selects it. A private-key-free
+     * export leaves them all out together: a certificate without its key signs nothing, and a restored
+     * hub that believed it had one would fall back to nothing at all.
+     */
+    static final Set<String> ENTRA_CERTIFICATE_COLUMNS = Set.of(
+            "auth_method", "cert_pem", "cert_key_pem", "cert_not_after",
+            "next_cert_pem", "next_cert_key_pem", "next_cert_not_after");
+
     private static final String SETTINGS = "settings";
     private static final String BLOB_KEY = "b64";
 
@@ -93,6 +102,7 @@ public class ConfigTables {
             return true;
         }
         if ("peers".equals(table) && "private_key_pem".equals(column) && !includePrivateKeys) return true;
+        if ("oidc_providers".equals(table) && ENTRA_CERTIFICATE_COLUMNS.contains(column) && !includePrivateKeys) return true;
         return EXCLUDED_COLUMNS.getOrDefault(table, Set.of()).contains(column);
     }
 

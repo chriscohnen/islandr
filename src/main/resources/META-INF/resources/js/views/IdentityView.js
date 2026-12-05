@@ -3,6 +3,7 @@ import { t, locale, relativeTime } from "/js/i18n.js";
 import { onEscape } from "/js/keyboard.js";
 import { Icon } from "/js/Icons.js";
 import { confirmDialog } from "/js/confirmDialog.js";
+import { EntraCertificatePanel } from "/js/entraCertificate.js";
 
 // Identity-Seite mit Hierarchie: aktiver Provider als Hero oben, alle anderen
 // als kompakte "Strip"-Karten darunter. Genau einer kann aktiv sein — das wird
@@ -35,7 +36,7 @@ async function errorTextOf(res) {
 
 export default defineComponent({
   name: "IdentityView",
-  components: { Icon },
+  components: { Icon, EntraCertificatePanel },
   data() {
     return {
       lang: locale.current,
@@ -643,6 +644,10 @@ export default defineComponent({
 
         <div v-if="testError" class="error-banner" style="margin-top: var(--space-3)">{{ testError }}</div>
 
+        <div v-if="activeProvider.providerKey === 'microsoft'" style="margin-top: var(--space-4)">
+          <entra-certificate-panel @changed="load" />
+        </div>
+
         <!-- Entra account status → Islandr (entra-auto-disable). Off by default: it needs the
              Graph permission User.Read.All and calls Microsoft on a timer. -->
         <div v-if="activeProvider.providerKey === 'microsoft'" class="callout callout-info" style="margin-top: var(--space-4)">
@@ -827,6 +832,8 @@ export default defineComponent({
                    placeholder="11111111-2222-3333-4444-555555555555" />
             <div class="field-hint">{{ t('identity.tenant_hint') }}</div>
           </div>
+
+          <entra-certificate-panel v-if="editing === 'microsoft'" @changed="load" />
 
           <div class="field field-full">
             <label>{{ t('identity.domains') }} <span class="muted" style="font-family: var(--font-sans); text-transform: none; letter-spacing: 0">(optional)</span></label>

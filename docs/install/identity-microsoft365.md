@@ -79,6 +79,39 @@ From the app registration's **Overview** page:
 every account Microsoft lets through the consent may sign in. Set it to your
 own domains when the tenant contains guest accounts you do not want in the VPN.
 
+## A certificate instead of a client secret
+
+A client secret lasts 24 months at most and sits in Islandr's configuration as text. When it
+expires, nobody can sign in until someone pastes a new one. A certificate avoids both: Islandr
+makes the key pair itself, the private key never leaves the hub, and Microsoft gets only the
+certificate. The secret keeps working; you choose which one the hub uses.
+
+On the Identity page, under **Sign-in to Microsoft**:
+
+1. **Generate certificate.** Islandr creates an RSA key (3072 bit) and a certificate that is
+   valid for two years.
+2. **Download certificate** and upload it in Entra: *app registration → Certificates & secrets
+   → Certificates → Upload certificate*. Entra shows the SHA-1 thumbprint; Islandr shows the
+   same one, so you can compare.
+3. **Check.** Islandr asks Microsoft for a token signed with the certificate. `AADSTS700027`
+   means the certificate is not on the application yet.
+4. Switch the method to **Certificate**. **Remove client secret** deletes the stored secret
+   once the certificate signs you in; it is never required.
+
+**Renewing** takes no outage. **Prepare new certificate** fills a second slot while the first
+keeps signing in. Upload the new one to Entra as well, **Check** it, then **Switch**. Delete the
+old certificate in Entra yourself afterwards. Islandr warns 60 days before a certificate
+expires.
+
+The key is stored encrypted in the database when an `ISLANDR_ENCRYPTION_KEY` is set. Without
+one it is stored as it is, as the client secret is.
+
+Both certificates and their keys are part of Islandr's backup, which is encrypted with the
+backup key. A hub restored from it signs in again without anything being uploaded to Entra,
+provided it has the same `ISLANDR_ENCRYPTION_KEY`: a key sealed with another one cannot be
+read, and you would generate a new certificate and upload it. A configuration export made
+without private keys leaves the certificate out altogether.
+
 ## Admin consent
 
 Without consent, each user gets a permission dialog on their first login. The
@@ -109,6 +142,7 @@ difference between "something is wrong" and "the secret expired":
 |---|---|---|
 | Tenant ID | Fetches the tenant's discovery document. No credentials involved. | Microsoft does not know this directory. |
 | Client ID | Probes the authorize endpoint. | `AADSTS700016` — the application is not in this tenant. |
+| Certificate | Requests the same token, signed with the hub's certificate. | `AADSTS700027` — Entra does not have this certificate; upload it. `AADSTS700024` — the clocks differ; check the hub's. |
 | Client secret | Requests a `client_credentials` token. | `AADSTS7000215` — wrong secret (usually the Secret ID). `AADSTS7000222` — expired. |
 | Redirect URI | Same probe, different code. | `AADSTS50011` — the URI Islandr sends is not registered on the app. |
 

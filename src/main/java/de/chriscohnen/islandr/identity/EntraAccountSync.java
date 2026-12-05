@@ -63,6 +63,7 @@ public class EntraAccountSync {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Inject HttpFetcher http;
+    @Inject ClientAuth clientAuth;
     @Inject UserAccessService access;
     @Inject UserEvents events;
     @Inject AuditService audit;
@@ -100,9 +101,14 @@ public class EntraAccountSync {
             OidcProvider p = OidcProvider.findById(OidcProvider.MICROSOFT);
             if (!usable(p)) return null;
             OidcProvider copy = new OidcProvider();
+            copy.providerKey = p.providerKey;
             copy.tenantId = p.tenantId;
             copy.clientId = p.clientId;
             copy.clientSecret = p.clientSecret;
+            // A detached copy for use outside the transaction; never persisted. The key stays sealed.
+            copy.authMethod = p.authMethod;
+            copy.certPem = p.certPem;
+            copy.certKeyPem = p.certKeyPem;
             return copy;
         });
         if (config == null) return null;
@@ -158,13 +164,13 @@ public class EntraAccountSync {
     // -- Graph ----------------------------------------------------------------
 
     private String token(OidcProvider config) throws java.io.IOException, InterruptedException {
-        HttpFetcher.Response r = http.postForm(
-                "https://login.microsoftonline.com/" + enc(config.tenantId.trim()) + "/oauth2/v2.0/token",
-                Map.of("grant_type", "client_credentials",
-                        "client_id", config.clientId.trim(),
-                        "client_secret", config.clientSecret,
-                        "scope", "https://graph.microsoft.com/.default"),
-                Map.of());
+        String tokenUrl = "https://login.microsoftonline.com/" + enc(config.tenantId.trim()) + "/oauth2/v2.0/token";
+        Map<String, String> form = new LinkedHashMap<>();
+        form.put("grant_type", "client_credentials");
+        form.put("client_id", config.clientId.trim());
+        form.putAll(clientAuth.fields(config, tokenUrl));
+        form.put("scope", "https://graph.microsoft.com/.default");
+        HttpFetcher.Response r = http.postForm(tokenUrl, form, Map.of());
         if (r.status() != 200) {
             String code = MicrosoftConfigCheck.codeIn(r.text());
             throw new IllegalStateException("Microsoft refused the app's token request (HTTP " + r.status()
@@ -271,7 +277,7 @@ public class EntraAccountSync {
 
     private static boolean usable(OidcProvider p) {
         return p != null && p.syncAccountStatus
-                && !isBlank(p.tenantId) && !isBlank(p.clientId) && !isBlank(p.clientSecret);
+                && !isBlank(p.tenantId) && !isBlank(p.clientId) && ClientAuth.hasCredential(p);
     }
 
     private static boolean isBlank(String s) { return s == null || s.isBlank(); }

@@ -8,6 +8,11 @@ Where a change has a rationale worth reading before you rely on it, the linked A
 
 ---
 
+## 1.7.0
+
+- Added: the hub can sign in to Microsoft Entra ID with a certificate instead of a client secret. Islandr generates the key pair, only the certificate goes to Microsoft, and the secret keeps working next to it; a renewal runs with two certificates at once, so no sign-in fails, and the Identity page warns 60 days before expiry
+- Changed: the Cloudflare notes in the proxy guide name the "Browser Cache TTL" setting, whose default keeps the old front end in the browser for up to four hours after an update
+
 ## 1.6.0
 
 - Added: an account blocked or deleted in Entra ID is switched off here too, with its devices, by an optional comparison with Microsoft Graph on the Identity page (off by default, every 5 to 60 minutes, needs the application permission `User.Read.All`); it changes nothing on an error or when most accounts come back blocked at once, and a person enabled again in Entra stays off until you enable them
