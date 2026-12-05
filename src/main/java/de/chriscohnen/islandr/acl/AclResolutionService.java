@@ -300,7 +300,7 @@ public class AclResolutionService {
         List<Object[]> portRows = em.createNativeQuery(
                         "SELECT id, resource_id, port, port_end, transport, protocol, label, path_prefix, " +
                         "rdp_clipboard, rdp_file_transfer, rdp_access_mode, " +
-                        "max_concurrent_users, max_reservation_minutes, auto_approve_reservations, link_host " +
+                        "max_concurrent_users, max_reservation_minutes, auto_approve_reservations, link_host, default_user, also_sftp " +
                         "FROM resource_ports WHERE resource_id IN ?1 ORDER BY port")
                 .setParameter(1, resourceIds)
                 .getResultList();
@@ -336,6 +336,14 @@ public class AclResolutionService {
         Map<String, List<String>> namesByResource = new HashMap<>();
         Map<String, String> fqdnByResource = new HashMap<>();
 
+        Map<String, List<ResourcePortLink>> linksByPort = new HashMap<>();
+        if (!portRows.isEmpty()) {
+            List<String> allPortIds = portRows.stream().map(r -> (String) r[0]).toList();
+            for (ResourcePortLink l : ResourcePortLink.<ResourcePortLink>list("portId in ?1 order by position, id", allPortIds)) {
+                linksByPort.computeIfAbsent(l.portId, k -> new ArrayList<>()).add(l);
+            }
+        }
+
         Map<String, List<ResourceDto.MyAccessPort>> portsByResource = new HashMap<>();
         for (Object[] p : portRows) {
             String rid = (String) p[1];
@@ -348,26 +356,16 @@ public class AclResolutionService {
             Integer maxMinutes = p[12] == null ? null : ((Number) p[12]).intValue();
             boolean autoApprove = p[13] == null || ((Number) p[13]).intValue() != 0;
             String linkChoice = p[14] == null ? null : (String) p[14];
-            String linkHost = null;
-            // A partner machine's public name (external networks) is not the
-            // hub's to resolve, so it does not depend on the resolver being on.
-            String fqdn = fqdnByResource.computeIfAbsent(rid, id -> {
-                Resource rr = Resource.findById(id);
-                return rr == null || rr.linkFqdn == null ? "" : rr.linkFqdn;
-            });
-            boolean wantsFqdn = !fqdn.isEmpty() && (ResourcePort.LINK_HOST_FQDN.equals(linkChoice)
-                    || (linkChoice == null && st.portalLinksUseDnsName));
-            if (wantsFqdn) {
-                linkHost = fqdn;
-            } else if (namesOn && !ResourcePort.LINK_HOST_IP.equals(linkChoice) && (linkChoice != null || namesDefault)) {
-                List<String> names = namesByResource.computeIfAbsent(rid, dns::resourceNames);
-                // A chosen label that is gone (alias removed) falls back to
-                // the main name; a resource without a DNS name has none.
-                linkHost = names.stream()
-                        .filter(n -> linkChoice != null && n.startsWith(linkChoice + "."))
-                        .findFirst()
-                        .orElse(names.isEmpty() ? null : names.get(0));
-            }
+            String linkHost = portalLinkHost(rid, linkChoice, st, namesOn, namesDefault,
+                    fqdnByResource, namesByResource);
+            // port-multi-links: each further link resolves its host the way the port does; an empty
+            // host means the port's own.
+            List<ResourceDto.MyAccessLink> extra = linksByPort.getOrDefault(portId, List.of()).stream()
+                    .map(l -> new ResourceDto.MyAccessLink(l.label,
+                            l.host == null ? linkHost
+                                    : portalLinkHost(rid, l.host, st, namesOn, namesDefault, fqdnByResource, namesByResource),
+                            l.path))
+                    .toList();
             ResourceReservation mine = myOpenByPort.get(portId);
             portsByResource.computeIfAbsent(rid, k -> new ArrayList<>()).add(
                     new ResourceDto.MyAccessPort(
@@ -386,7 +384,10 @@ public class AclResolutionService {
                             mine == null ? null : mine.status,
                             mine == null ? null : mine.endsAt,
                             holdersByPort.getOrDefault(portId, List.of()),
-                            linkHost));
+                            linkHost,
+                            p[15] == null ? null : (String) p[15],
+                            extra,
+                            p[16] != null && ((Number) p[16]).intValue() != 0));
         }
 
         List<ResourceDto.MyAccessResource> out = new ArrayList<>(resRows.size());
@@ -664,5 +665,30 @@ public class AclResolutionService {
     static String formatPortLabel(int port, Integer portEnd, String protocol) {
         String range = portEnd == null ? String.valueOf(port) : port + "-" + portEnd;
         return (protocol == null || protocol.isBlank()) ? range : protocol + " " + range;
+    }
+
+    /**
+     * resource-links-by-name: the host a portal link points at, or null for the IP. A partner's
+     * public name (external networks) does not depend on the resolver; a DNS label that is gone
+     * falls back to the resource's main name.
+     */
+    private String portalLinkHost(String rid, String linkChoice, de.chriscohnen.islandr.settings.Settings st,
+                                  boolean namesOn, boolean namesDefault,
+                                  Map<String, String> fqdnByResource, Map<String, List<String>> namesByResource) {
+        String fqdn = fqdnByResource.computeIfAbsent(rid, id -> {
+            Resource rr = Resource.findById(id);
+            return rr == null || rr.linkFqdn == null ? "" : rr.linkFqdn;
+        });
+        boolean wantsFqdn = !fqdn.isEmpty() && (ResourcePort.LINK_HOST_FQDN.equals(linkChoice)
+                || (linkChoice == null && st.portalLinksUseDnsName));
+        if (wantsFqdn) return fqdn;
+        if (namesOn && !ResourcePort.LINK_HOST_IP.equals(linkChoice) && (linkChoice != null || namesDefault)) {
+            List<String> names = namesByResource.computeIfAbsent(rid, dns::resourceNames);
+            return names.stream()
+                    .filter(n -> linkChoice != null && n.startsWith(linkChoice + "."))
+                    .findFirst()
+                    .orElse(names.isEmpty() ? null : names.get(0));
+        }
+        return null;
     }
 }

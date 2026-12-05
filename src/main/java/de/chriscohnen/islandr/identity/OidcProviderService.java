@@ -57,6 +57,11 @@ public class OidcProviderService {
             p.clientSecret = req.clientSecret();
         }
 
+        if (p.isMicrosoft()) {
+            if (req.syncAccountStatus() != null) p.syncAccountStatus = req.syncAccountStatus();
+            if (req.syncIntervalMinutes() != null) p.syncIntervalMinutes = req.syncIntervalMinutes();
+        }
+
         List<String> deactivated = List.of();
         if (req.enabled() != null) {
             if (req.enabled()) {

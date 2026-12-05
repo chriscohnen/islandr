@@ -91,6 +91,21 @@ class OidcLoginServiceTest {
     }
 
     @Test
+    void callback_microsoft_storesTheObjectId_soTheAccountStatusCanBeLookedUp() {
+        enable("microsoft");
+        java.util.Map<String, Object> claims = TestJwt.microsoftClaims(
+                TENANT, MS_CLIENT, "ms-sub-oid", "dora@firma.de", "Dora");
+        claims.put("oid", "44444444-4444-4444-4444-444444444444");
+        stubTokenExchange("https://login.microsoftonline.com/" + TENANT + "/oauth2/v2.0/token",
+                msJwt.signIdToken(claims), "ms-access-token");
+        http.stub("https://graph.microsoft.com/v1.0/me/photo/$value", 404, new byte[0], null);
+
+        Session s = oidc.handleCallback("microsoft", "code-oid", "st", "st.test-nonce.test-verifier", REDIRECT_URI);
+
+        assertThat(readUser(s.userId).oidcObjectId).isEqualTo("44444444-4444-4444-4444-444444444444");
+    }
+
+    @Test
     void callback_microsoft_noPhotoFromGraph_userStillCreated() {
         enable("microsoft");
         String idToken = msJwt.signIdToken(TestJwt.microsoftClaims(

@@ -20,7 +20,13 @@ public final class OidcProviderDto {
             String tenantId,
             String allowedDomains,
             Instant updatedAt,
-            String updatedBy
+            String updatedBy,
+            boolean syncAccountStatus,
+            int syncIntervalMinutes,
+            Instant lastSyncAt,
+            String lastSyncStatus,
+            String lastSyncMessage,
+            int lastSyncDisabled
     ) {
         public static Response from(OidcProvider p) {
             return new Response(
@@ -31,7 +37,13 @@ public final class OidcProviderDto {
                     p.tenantId,
                     p.allowedDomains,
                     p.updatedAt,
-                    p.updatedBy
+                    p.updatedBy,
+                    p.syncAccountStatus,
+                    p.syncIntervalMinutes,
+                    p.lastSyncAt,
+                    p.lastSyncStatus,
+                    p.lastSyncMessage,
+                    p.lastSyncDisabled
             );
         }
     }
@@ -50,8 +62,17 @@ public final class OidcProviderDto {
             // Comma-separated list of email domains. Whitespace tolerated, case-insensitive.
             @Pattern(regexp = "^$|^([a-zA-Z0-9.-]+\\.[a-zA-Z]{2,})(\\s*,\\s*[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,})*$",
                     message = "allowedDomains must be a comma-separated list of domains (e.g. firma.de,example.com)")
-            String allowedDomains
-    ) {}
+            String allowedDomains,
+            // Microsoft only; null leaves the setting alone.
+            Boolean syncAccountStatus,
+            @jakarta.validation.constraints.Min(5) @jakarta.validation.constraints.Max(60) Integer syncIntervalMinutes
+    ) {
+        /** The request without the account-status sync settings, which most updates leave alone. */
+        public UpdateRequest(Boolean enabled, String clientId, String clientSecret, String tenantId,
+                             String allowedDomains) {
+            this(enabled, clientId, clientSecret, tenantId, allowedDomains, null, null);
+        }
+    }
 
     private OidcProviderDto() {}
 }

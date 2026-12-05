@@ -127,12 +127,14 @@ public class MyPeerResource {
         // once an edge install says nothing about a concept the operator has
         // switched off.
         Map<String, String> hubNames = edgeHubNamesFor(mine);
+        java.util.Set<String> stale = peers.staleConfigPeerIds(mine);
         return mine.stream()
                 .map(p -> PeerDto.Response.from(p, fqdns.get(p.id), shareCounts.getOrDefault(p.id, 0L),
                         // Not hubNames.get(p.edgeHubId): the map is a Map.of()
                         // when there is nothing to resolve, and that throws on
                         // a null key — which is every peer at the central hub.
-                        p.edgeHubId == null ? null : hubNames.get(p.edgeHubId)))
+                        p.edgeHubId == null ? null : hubNames.get(p.edgeHubId))
+                        .withConfigStale(stale.contains(p.id)))
                 .toList();
     }
 

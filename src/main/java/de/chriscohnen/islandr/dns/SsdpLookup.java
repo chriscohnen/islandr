@@ -55,9 +55,6 @@ public final class SsdpLookup {
 
     private static final Pattern LOCATION =
             Pattern.compile("^LOCATION:\\s*(\\S+)\\s*$", Pattern.CASE_INSENSITIVE | Pattern.MULTILINE);
-    private static final Pattern FRIENDLY_NAME =
-            Pattern.compile("<friendlyName>\\s*(.*?)\\s*</friendlyName>",
-                    Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
     private SsdpLookup() {}
 
@@ -116,9 +113,10 @@ public final class SsdpLookup {
             try (InputStream in = conn.getInputStream()) {
                 if (conn.getResponseCode() != 200) return Optional.empty();
                 byte[] body = in.readNBytes(MAX_DESCRIPTION_BYTES);
-                Matcher m = FRIENDLY_NAME.matcher(new String(body, StandardCharsets.UTF_8));
-                if (!m.find()) return Optional.empty();
-                return Optional.ofNullable(clean(m.group(1)));
+                String name = de.chriscohnen.islandr.discovery.Markup.between(
+                        new String(body, StandardCharsets.UTF_8), "<friendlyName>", "</friendlyName>");
+                if (name == null) return Optional.empty();
+                return Optional.ofNullable(clean(name));
             } finally {
                 conn.disconnect();
             }

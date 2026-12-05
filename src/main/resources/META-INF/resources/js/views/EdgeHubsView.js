@@ -183,7 +183,12 @@ export default defineComponent({
                a refused plan is named, not just coloured. -->
           <td>
             <span v-if="!h.lastSyncAt" class="muted">{{ t('edge_hubs.sync_never') }}</span>
-            <span v-else :title="h.lastSyncAt">{{ relativeTime(h.lastSyncAt) }}</span>
+            <template v-else>
+              <span :class="['badge', h.reportState === 'ONLINE' ? 'badge-success' : 'badge-warning']" style="margin-right: var(--space-2)">
+                {{ h.reportState === 'ONLINE' ? '●' : '▲' }} {{ h.reportState === 'ONLINE' ? t('edge_hubs.state_online') : t('edge_hubs.state_stale') }}
+              </span>
+              <span :title="h.lastSyncAt">{{ relativeTime(h.lastSyncAt) }}</span>
+            </template>
             <div v-if="h.lastPlanSerial != null" class="muted mono" style="font-size: var(--text-xs)">{{ t('edge_hubs.plan_serial', { n: h.lastPlanSerial }) }}<span v-if="h.agentVersion"> · {{ h.agentVersion }}</span></div>
             <span v-if="h.planRejected" class="badge badge-warning" style="margin-top:4px" :title="h.planRejected">{{ t('edge_hubs.plan_rejected') }}</span>
             <div v-if="h.planRejected" class="muted" style="font-size: var(--text-xs)">{{ h.planRejected }}</div>

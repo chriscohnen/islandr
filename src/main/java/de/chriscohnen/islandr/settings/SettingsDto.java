@@ -182,8 +182,15 @@ public final class SettingsDto {
      *  is the number of enabled-gateway sites individually listed because
      *  {@code splitSupernet} doesn't cover them (0 outside SPLIT+AUTO, or when no
      *  supernet is configured — in that last case every site is individually listed,
-     *  which is expected, not a gap to flag). */
-    public record AllowedIpsPreview(String preview, int sitesOutsideSupernetCount) {}
+     *  which is expected, not a gap to flag). {@code supernetWide} and
+     *  {@code supernetNarrow} are suggested supernets for the internal networks
+     *  (null when there are none, or when narrow would equal wide). */
+    public record AllowedIpsPreview(String preview, int sitesOutsideSupernetCount,
+                                    String supernetWide, String supernetNarrow) {}
+
+    /** A random VPN subnet for a new install, with the hub's address in it and how many
+     *  peers it holds — see {@code SettingsResource#subnetSuggestion}. */
+    public record SubnetSuggestion(String cidr, String hubAddress, long capacity) {}
 
     /** Managed-mode certificate upload — PEM-encoded X.509 cert + private key. */
     // Single combined PEM paste — certificate(s) and private key in either order.

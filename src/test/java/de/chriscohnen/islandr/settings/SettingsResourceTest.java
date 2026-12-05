@@ -112,7 +112,7 @@ class SettingsResourceTest {
                 .body("tunnelMode", equalTo("SPLIT"))
                 .body("allowedIpsMode", equalTo("AUTO"))
                 .body("splitSupernet", equalTo("10.0.0.0/8"))
-                .body("computedAllowedIpsPreview", equalTo("10.9.0.0/24, 10.0.0.0/8"));
+                .body("computedAllowedIpsPreview", equalTo("10.0.0.0/8"));
     }
 
     @Test
@@ -189,6 +189,28 @@ class SettingsResourceTest {
     }
 
     @Test
+    @Order(9)
+    void subnetSuggestion_returnsASubnetOfTheRequestedSizeWithCapacity() {
+        given()
+                .queryParam("prefix", 22)
+                .queryParam("seed", 5)
+                .when().get("/api/v1/settings/subnet-suggestion")
+                .then().statusCode(200)
+                .body("cidr", org.hamcrest.Matchers.endsWith("/22"))
+                .body("hubAddress", org.hamcrest.Matchers.endsWith(".1/22"))
+                .body("capacity", equalTo(1021));
+    }
+
+    @Test
+    @Order(9)
+    void subnetSuggestion_rejectsASizeOutsideTheRange() {
+        given()
+                .queryParam("prefix", 30)
+                .when().get("/api/v1/settings/subnet-suggestion")
+                .then().statusCode(400);
+    }
+
+    @Test
     @Order(10)
     void allowedIpsPreview_computesFromQueryParams_overridingSavedMode() {
         // Settings row is SPLIT/MANUAL with wgSubnet 10.9.0.0/24 as of @Order(6);
@@ -199,7 +221,7 @@ class SettingsResourceTest {
                 .queryParam("splitSupernet", "10.0.0.0/8")
                 .when().get("/api/v1/settings/allowed-ips-preview")
                 .then().statusCode(200)
-                .body("preview", equalTo("10.9.0.0/24, 10.0.0.0/8"))
+                .body("preview", equalTo("10.0.0.0/8"))
                 .body("sitesOutsideSupernetCount", equalTo(0));
     }
 

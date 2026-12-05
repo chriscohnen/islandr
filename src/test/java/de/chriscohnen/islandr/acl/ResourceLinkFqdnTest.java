@@ -112,7 +112,7 @@ class ResourceLinkFqdnTest {
         Site ext = site("FqdnNet6", "104.16.187.241/32", Site.KIND_EXTERNAL);
         Resource with = resource(ext, "104.16.187.241", "icanhazip.com");
         ResourceDto.PortRequest pick = new ResourceDto.PortRequest(443, null, "tcp", "HTTPS", null, null,
-                true, false, "native", null, null, null, "@fqdn");
+                true, false, "native", null, null, null, "@fqdn", null, null, null);
         assertThat(QuarkusTransaction.requiringNew().call(() -> resources.addPort(with.id, pick)).linkHost)
                 .isEqualTo("@fqdn");
         Resource without = resource(site("FqdnNet7", "104.16.188.241/32", Site.KIND_EXTERNAL), "104.16.188.241", null);

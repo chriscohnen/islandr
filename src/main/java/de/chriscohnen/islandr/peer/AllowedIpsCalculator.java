@@ -17,7 +17,8 @@ public final class AllowedIpsCalculator {
      * @param allowedIpsMode "AUTO" or "MANUAL"
      * @param manualValue    raw AllowedIPs string used verbatim when allowedIpsMode is MANUAL;
      *                       ignored (may be null) when allowedIpsMode is AUTO
-     * @param wgSubnet       VPN IPv4 subnet, e.g. "10.8.0.0/24" (required for SPLIT+AUTO)
+     * @param wgSubnet       VPN IPv4 subnet, e.g. "10.8.0.0/24" (required for SPLIT+AUTO);
+     *                       omitted when {@code splitSupernet} already covers it
      * @param wgSubnet6      VPN IPv6 subnet, e.g. "fd11::/64", or null for IPv4-only
      * @param splitSupernet  admin-declared supernet CIDR sized to cover current and future
      *                       site networks, or null/blank if not configured (SPLIT+AUTO only)
@@ -46,7 +47,7 @@ public final class AllowedIpsCalculator {
             parts.add("0.0.0.0/0");
             if (hasValue(wgSubnet6)) parts.add("::/0");
         } else {
-            parts.add(wgSubnet);
+            if (!supernetCovers(splitSupernet, wgSubnet)) parts.add(wgSubnet);
             if (hasValue(wgSubnet6)) parts.add(wgSubnet6);
             if (hasValue(splitSupernet)) parts.add(splitSupernet.trim());
             appendSiteCidrsNotCoveredBySupernet(parts, siteCidrs, splitSupernet);
@@ -85,6 +86,17 @@ public final class AllowedIpsCalculator {
                 }
             }
             parts.add(siteCidr.trim());
+        }
+    }
+
+    /** True when the supernet already routes the VPN subnet, so listing it too is redundant.
+     *  Anything unparseable counts as not covered: the VPN subnet stays listed. */
+    private static boolean supernetCovers(String splitSupernet, String subnet) {
+        if (!hasValue(splitSupernet) || !hasValue(subnet)) return false;
+        try {
+            return IpSubnet.parse(splitSupernet.trim()).containsSubnet(IpSubnet.parse(subnet.trim()));
+        } catch (IllegalArgumentException e) {
+            return false;
         }
     }
 

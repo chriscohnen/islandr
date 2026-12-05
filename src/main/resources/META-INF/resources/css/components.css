@@ -183,6 +183,20 @@
   color: #fff;
 }
 
+/* sites-kind-badge: in the networks list a site is a partner or sits at an
+   edge hub, never both, so the edge flag can take the top corner as well.
+   Every flag then hangs from the top of its row, and the flags of two
+   neighbouring rows never meet across the row border. */
+.edge-flag.at-top { top: 0; bottom: auto; }
+.edge-flag.at-top .edge-band {
+  top: 0; bottom: auto;
+  clip-path: polygon(0 0, 14px 0, 0 14px, 0 14px);
+}
+.edge-flag.at-top:hover .edge-band,
+.edge-flag.at-top:focus-visible .edge-band {
+  clip-path: polygon(0 0, 100% 0, calc(100% - 12px) 100%, 0 100%);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rw-band,
   .edge-band { transition: none; }

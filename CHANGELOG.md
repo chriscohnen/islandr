@@ -8,6 +8,21 @@ Where a change has a rationale worth reading before you rely on it, the linked A
 
 ---
 
+## 1.6.0
+
+- Added: an account blocked or deleted in Entra ID is switched off here too, with its devices, by an optional comparison with Microsoft Graph on the Identity page (off by default, every 5 to 60 minutes, needs the application permission `User.Read.All`); it changes nothing on an error or when most accounts come back blocked at once, and a person enabled again in Entra stays off until you enable them
+- Changed: the VPN subnet is left out of the clients' AllowedIPs when the split-tunnel supernet already covers it
+- Added: Settings suggests a split-tunnel supernet for your internal networks, a wide one (the whole private block) and a narrow one, each applied with one click; partner networks outside private space are left out of it
+- Added: on a new install Settings suggests a VPN subnet, picked at random from 10.0.0.0/8 so installs differ and clear of common router and VPN ranges, in four sizes up to 16,381 peers; every subnet field now says how many peers it holds
+- Added: "My access" has copy buttons for the `ssh` and `sftp` commands next to an SSH or SFTP entry, and Alt+click opens a link by IP address instead of its name (combinable with Shift for no user)
+- Added: an SSH port can also offer SFTP, so "My access" shows both links for the one port (SFTP runs over SSH, so the firewall opening stays one)
+- Added: a web port (HTTP or HTTPS) can list further links, each a name and a path, so several applications behind one address and port appear in "My access" as separate entries
+- Added: an SSH or SFTP port can carry a default user; the link in "My access" then signs in as that account, and Shift+click opens it without a user
+- Added: an edge hub shows whether its agent is reporting — online, no current report (older than two minutes) or no report yet — in the edge hub list, the dashboard topology and the world map
+- Added: a peer that appears on the WireGuard interface without Islandr knowing it — added by hand with `wg set` or left over — is reported once to the administrator, in the audit log and as the webhook event `wg.unmanaged_peer`
+- Added: "My access" tells a user when a device holds a configuration older than the networks it should reach, and offers the new configuration; devices whose configuration was issued before this version are not flagged until it is downloaded again
+- Added: enabling a disabled user now lists their switched-off devices and lets you choose which ones come back with them; the default stays that no device is switched on by itself
+
 ## 1.5.1
 
 - Fixed: in the dashboard topology, the label of a partner network no longer runs into a device label, and the label of a network or gateway that sits above its hub is written above the box, clear of the link

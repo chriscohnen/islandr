@@ -347,7 +347,22 @@ public class SettingsResource {
             }
         }
 
-        return new SettingsDto.AllowedIpsPreview(preview, outsideCount);
+        SubnetSuggester.Supernets suggested = SubnetSuggester.supernets(siteCidrs);
+        return new SettingsDto.AllowedIpsPreview(preview, outsideCount, suggested.wide(), suggested.narrow());
+    }
+
+    /** A random VPN subnet of the requested size (prefix 16–24), clear of the networks
+     *  the hub already routes to. A new {@code seed} gives a different one. */
+    @GET
+    @Path("/subnet-suggestion")
+    public SettingsDto.SubnetSuggestion subnetSuggestion(
+            @Context ContainerRequestContext ctx,
+            @QueryParam("prefix") @jakarta.ws.rs.DefaultValue("24") int prefix,
+            @QueryParam("seed") @jakarta.ws.rs.DefaultValue("0") long seed) {
+        Auth.requireAdmin(ctx);
+        String cidr = SubnetSuggester.randomSubnet(prefix, de.chriscohnen.islandr.acl.Site.clientRoutedCidrs(), seed)
+                .orElseThrow(() -> new jakarta.ws.rs.BadRequestException("no subnet of that size fits"));
+        return new SettingsDto.SubnetSuggestion(cidr, SubnetSuggester.hubAddress(cidr), SubnetSuggester.capacity(prefix));
     }
 
     @GET

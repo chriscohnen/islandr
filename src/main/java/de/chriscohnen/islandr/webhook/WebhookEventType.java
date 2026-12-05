@@ -29,6 +29,10 @@ public final class WebhookEventType {
      *  manual run — the admin who clicked it sees the error right there. */
     public static final String BACKUP_FAILED = "backup.failed";
 
+    /** wg-drift-alert: a peer is on the WireGuard interface that Islandr does not know —
+     *  added by hand with {@code wg set}, or left over. Fired once per peer, not per poll. */
+    public static final String WG_UNMANAGED_PEER = "wg.unmanaged_peer";
+
     /** webhook-user-events: user lifecycle, for provisioning into other systems.
      *  A plain login never fires {@code user.updated}. */
     public static final String USER_CREATED = "user.created";
@@ -50,7 +54,7 @@ public final class WebhookEventType {
             DISCOVERY_SCAN_COMPLETED,
             ACME_CERT_RENEWED, ACME_CERT_RENEWAL_FAILED,
             FIREWALL_APPLY_FAILED,
-            BACKUP_FAILED,
+            BACKUP_FAILED, WG_UNMANAGED_PEER,
             USER_CREATED, USER_UPDATED, USER_ENABLED, USER_DISABLED, USER_DELETED
     );
 

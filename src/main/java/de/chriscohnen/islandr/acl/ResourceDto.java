@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 import java.time.Instant;
 import java.util.List;
@@ -64,15 +65,37 @@ public final class ResourceDto {
             Integer maxReservationMinutes,
             boolean autoApproveReservations,
             Instant createdAt,
-            String linkHost
+            String linkHost,
+            String defaultUser,
+            // port-multi-links: the further links of a web port, in order
+            List<PortLinkView> links,
+            // port-also-sftp: an SSH port that also offers SFTP
+            boolean alsoSftp
     ) {
         public static PortResponse from(ResourcePort p) {
             return new PortResponse(p.id, p.port, p.portEnd, p.transport, p.protocol, p.label,
                     p.pathPrefix, p.rdpClipboard, p.rdpFileTransfer, p.rdpAccessMode,
                     p.maxConcurrentUsers, p.maxReservationMinutes, p.autoApproveReservations,
-                    p.createdAt, p.linkHost);
+                    p.createdAt, p.linkHost, p.defaultUser,
+                    ResourcePortLink.forPort(p.id).stream()
+                            .map(l -> new PortLinkView(l.label, l.host, l.path)).toList(),
+                    p.alsoSftp);
         }
     }
+
+    /** One further link of a web port as the admin form edits it: {@code host} empty = the port's own. */
+    public record PortLinkView(String label, String host, String path) {}
+
+    public record PortLinkRequest(
+            @NotBlank @Size(max = 64) String label,
+            @Pattern(regexp = "^(@fqdn|ip|[a-z0-9-]{0,63})$", message = "host must be 'ip', '@fqdn' or one of the resource's DNS names")
+            String host,
+            @Pattern(regexp = "^(/[^\\s]*)?$", message = "path must start with /")
+            @Size(max = 255) String path
+    ) {}
+
+    /** What "Mein Zugang" gets for one further link: the host is already resolved (null = the IP). */
+    public record MyAccessLink(String label, String host, String path) {}
 
     public record UpsertRequest(
             @NotBlank String name,
@@ -198,7 +221,13 @@ public final class ResourceDto {
             // resource-links-by-name: the DNS name the portal builds this
             // port's links from, or null for the IP. Already decided here
             // (switch, port override, resolver on) so the portal just uses it.
-            String linkHost
+            String linkHost,
+            // ssh-default-user: the login name for an SSH/SFTP link, or null.
+            String defaultUser,
+            // port-multi-links: further links of a web port, hosts resolved like linkHost.
+            List<MyAccessLink> links,
+            // port-also-sftp: an SSH port that also offers an SFTP link
+            boolean alsoSftp
     ) {}
 
     /** One current holder of a capacity-limited port (issue #72). */
@@ -255,7 +284,19 @@ public final class ResourceDto {
             // resource-links-by-name: null/blank = follow the global switch,
             // "ip", or one of the resource's own DNS labels (checked in the service).
             @Pattern(regexp = "^(@fqdn|[a-z0-9-]{0,63})$", message = "linkHost must be 'ip', '@fqdn' or one of the resource's DNS names")
-            String linkHost
+            String linkHost,
+            // ssh-default-user: a login name only — letters, digits, dot, underscore, hyphen. No
+            // space, "@" or "/", so it cannot reshape the ssh:// address it goes into. Used for
+            // SSH and SFTP ports; dropped for every other protocol.
+            @Pattern(regexp = "^[A-Za-z0-9._-]{0,64}$", message = "defaultUser may only contain letters, digits, '.', '_' and '-'")
+            String defaultUser,
+            // port-multi-links: further links of an HTTP/HTTPS port. null = leave the port's links as
+            // they are; an empty list removes them. Dropped for every other protocol.
+            @jakarta.validation.Valid
+            @Size(max = 20, message = "at most 20 links per port")
+            List<PortLinkRequest> links,
+            // port-also-sftp: SSH ports only; null/false = no
+            Boolean alsoSftp
     ) {}
 
     /** Bulk-delete request: the resource ids to remove (missing ids are skipped). */

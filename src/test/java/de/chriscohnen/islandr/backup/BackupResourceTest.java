@@ -254,6 +254,13 @@ class BackupResourceTest {
                 .body("zone", notNullValue());
     }
 
+    private String runStatus() {
+        return QuarkusTransaction.requiringNew().call(() -> {
+            BackupConfig c = BackupConfig.findById(BackupConfig.SINGLETON_ID);
+            return c == null ? "no config" : "lastRunAt=" + c.lastRunAt + " ok=" + c.lastRunOk + " " + c.lastRunMessage;
+        });
+    }
+
     @Test
     void aDueScheduleRunsOnce_andTheStatusSaysSo() {
         configure();
@@ -265,12 +272,15 @@ class BackupResourceTest {
                         java.time.Instant.now().minus(java.time.Duration.ofDays(3)));
 
         scheduler.runIfDue(java.time.Instant.now());
-        assertThat(objects).hasSize(1);
+        // The object names carry a timestamp to the second, so two objects mean two runs. If the
+        // status of the first could not be saved (a SQLite lock held by another thread), the
+        // schedule still looks due on the second call; the message below says which it was.
+        assertThat(objects).as(() -> "after the first run: " + objects.keySet() + ", " + runStatus()).hasSize(1);
         given().when().get("/api/v1/admin/backup").then()
                 .body("lastRunOk", is(true)).body("lastRunMessage", containsString(".islbak"));
 
         scheduler.runIfDue(java.time.Instant.now());   // nothing new is due
-        assertThat(objects).hasSize(1);
+        assertThat(objects).as(() -> "after the second call: " + objects.keySet() + ", " + runStatus()).hasSize(1);
     }
 
     @Test

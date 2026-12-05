@@ -257,6 +257,12 @@ public class OidcLoginService {
             }
             userEvents.updated(u, "oidc:" + p.key(), de.chriscohnen.islandr.user.UserEvents.SOURCE_OIDC, changed);
         }
+        // Graph finds an account by its object id, not by the per-app sign-in subject
+        // (entra-auto-disable). Microsoft puts it in the ID token as `oid`.
+        if (p.isMicrosoft() && claims.raw() != null) {
+            String oid = claims.raw().path("oid").asText(null);
+            if (oid != null && !oid.isBlank() && !oid.equals(u.oidcObjectId)) u.oidcObjectId = oid;
+        }
         return new UpsertResult(u, provisioned);
     }
 

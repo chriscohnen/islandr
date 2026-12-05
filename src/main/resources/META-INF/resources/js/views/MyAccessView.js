@@ -81,6 +81,7 @@ export default defineComponent({
       // secret view (after create or reshow)
       secret: null,
       secretIsReshow: false,
+      copiedCommand: null, // "<port id>:<ssh|sftp>" while its "Kopiert" shows
       copyState: "idle",
       // rotate form
       rotatePeer: null,
@@ -383,6 +384,20 @@ export default defineComponent({
       return port.pathPrefix ? base + port.pathPrefix : base;
     },
 
+    // port-multi-links: a further link of a web port — the port's scheme and number, the link's own
+    // host (already resolved by the hub, null = the IP) and path.
+    httpLinkUrl(resource, port, link, forceIp) {
+      const scheme = port.protocol === "HTTPS" ? "https" : "http";
+      return scheme + "://" + (!forceIp && link.host ? link.host : resource.ip) + ":" + port.port + (link.path || "");
+    },
+
+    // Shift+click: the same link by IP, for whoever does not want the name (as on the port itself).
+    openLinkAsIp(event, resource, port, link) {
+      if (!event.shiftKey || !link.host) return;
+      event.preventDefault();
+      window.open(this.httpLinkUrl(resource, port, link, true), "_blank", "noopener,noreferrer");
+    },
+
     isWebPort(port) {
       return port.protocol === "HTTP" || port.protocol === "HTTPS";
     },
@@ -407,8 +422,30 @@ export default defineComponent({
       return port.protocol === "SSH" || (port.port === 22 && port.transport === "tcp");
     },
 
+    // ssh-default-user: the port's login name goes into the address. Two ways round it, combinable:
+    // Shift leaves the user out, Alt uses the IP instead of the name (as the web link does with Shift).
+    shellUrl(scheme, resource, port, withUser, forceIp) {
+      const user = withUser && port.defaultUser ? port.defaultUser + "@" : "";
+      return scheme + "://" + user + this.linkHost(resource, port, forceIp) + ":" + port.port;
+    },
+
     sshUrl(resource, port) {
-      return "ssh://" + this.linkHost(resource, port) + ":" + port.port;
+      return this.shellUrl("ssh", resource, port, true, false);
+    },
+
+    openShell(event, scheme, resource, port) {
+      const noUser = event.shiftKey && !!port.defaultUser;
+      const byIp = event.altKey && !!port.linkHost;
+      if (!noUser && !byIp) return;
+      event.preventDefault();
+      window.location.href = this.shellUrl(scheme, resource, port, !noUser, byIp);
+    },
+
+    shellTitle(kind, resource, port) {
+      let text = t("myaccess." + kind + "_title", { ip: resource.ip, port: port.port });
+      if (port.defaultUser) text += " — " + t("myaccess.shell_as_user", { user: port.defaultUser });
+      if (port.linkHost) text += " · " + t("myaccess.shell_alt_ip");
+      return text;
     },
 
     isSftpPort(port) {
@@ -416,7 +453,7 @@ export default defineComponent({
     },
 
     sftpUrl(resource, port) {
-      return "sftp://" + this.linkHost(resource, port) + ":" + port.port;
+      return this.shellUrl("sftp", resource, port, true, false);
     },
 
     isSmbPort(port) {
@@ -780,6 +817,31 @@ export default defineComponent({
         await this.refreshPeerShareCount();
       } catch (e) {
         this.shareError = t("myaccess.share_err_generic", { error: e.message });
+      }
+    },
+
+    // port-sftp-copy: some Macs hand sftp:// to a media player (VLC registers for it), and not
+    // every machine opens ssh:// in the terminal its user likes — so the command is offered too.
+    // It works whatever app owns the scheme.
+    shellCommand(kind, resource, port) {
+      const host = this.linkHost(resource, port);
+      const user = port.defaultUser ? port.defaultUser + "@" : "";
+      const flag = kind === "ssh" ? "-p" : "-P";
+      return kind + " " + (port.port === 22 ? "" : flag + " " + port.port + " ") + user + host;
+    },
+
+    hasSftp(port) {
+      return this.isSftpPort(port) || (port.alsoSftp && this.isSshPort(port));
+    },
+
+    async copyShellCommand(kind, resource, port) {
+      const key = port.id + ":" + kind;
+      try {
+        await navigator.clipboard.writeText(this.shellCommand(kind, resource, port));
+        this.copiedCommand = key;
+        setTimeout(() => { if (this.copiedCommand === key) this.copiedCommand = null; }, 1500);
+      } catch {
+        // clipboard refused (insecure context or permission): nothing to show
       }
     },
 
@@ -1212,6 +1274,13 @@ export default defineComponent({
               <Icon :name="p.deviceType && p.deviceType !== 'other' ? p.deviceType : 'peers'" :size="15" :title="{ laptop: t('peers.dev_laptop'), desktop: t('peers.dev_desktop'), mobile: t('peers.dev_mobile'), tablet: t('peers.dev_tablet'), server: t('peers.dev_server'), other: t('peers.dev_other') }[p.deviceType] || t('peers.dev_other')" />
               {{ p.name }}
             </span>
+            <!-- myaccess-stale-config-hint: this device's .conf predates networks it should reach -->
+            <div v-if="p.configStale && p.enabled" style="margin-top: var(--space-1)">
+              <button type="button" class="btn btn-ghost btn-sm" style="padding-left: 0" @click="openReshow(p.id)">
+                <Icon name="download" :size="13" />{{ t('myaccess.stale_config') }}
+              </button>
+              <div class="field-hint">{{ t('myaccess.stale_config_hint') }}</div>
+            </div>
           </td>
           <td class="mono">
             {{ p.assignedIp }}
@@ -1443,7 +1512,8 @@ export default defineComponent({
                 <a v-else-if="isSshPort(p)"
                    :href="sshUrl(r, p)"
                    class="myaccess-port-link myaccess-port-ssh"
-                   :title="t('myaccess.ssh_title', { ip: r.ip, port: p.port })">
+                   :title="shellTitle('ssh', r, p)"
+                   @click="openShell($event, 'ssh', r, p)">
                   <!-- Terminal icon -->
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
                        stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
@@ -1454,11 +1524,13 @@ export default defineComponent({
                   </svg>
                   <span class="mono">{{ p.port }}/{{ p.transport }}</span>
                   <span>{{ p.label || p.protocol }}</span>
+                  <span v-if="p.defaultUser" class="mono muted">{{ p.defaultUser }}@</span>
                 </a>
                 <a v-else-if="isSftpPort(p)"
                    :href="sftpUrl(r, p)"
                    class="myaccess-port-link myaccess-port-sftp"
-                   :title="t('myaccess.sftp_title', { ip: r.ip, port: p.port })">
+                   :title="shellTitle('sftp', r, p)"
+                   @click="openShell($event, 'sftp', r, p)">
                   <!-- Folder icon -->
                   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
                        stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
@@ -1467,6 +1539,7 @@ export default defineComponent({
                   </svg>
                   <span class="mono">{{ p.port }}/{{ p.transport }}</span>
                   <span>{{ p.label || p.protocol }}</span>
+                  <span v-if="p.defaultUser" class="mono muted">{{ p.defaultUser }}@</span>
                 </a>
                 <a v-else-if="isSmbPort(p)"
                    :href="smbUrl(r, p)"
@@ -1510,6 +1583,45 @@ export default defineComponent({
                   <span v-if="p.label" style="color:var(--fg3)">{{ p.label }}</span>
                 </span>
                 </span>
+                <!-- ssh command, next to the SSH entry -->
+                <button v-if="isSshPort(p) && !needsReservation(p)" type="button" class="btn btn-ghost btn-sm"
+                        :title="t('myaccess.cmd_copy_title', { cmd: shellCommand('ssh', r, p) })"
+                        :aria-label="t('myaccess.cmd_copy_title', { cmd: shellCommand('ssh', r, p) })"
+                        @click="copyShellCommand('ssh', r, p)">
+                  <Icon name="copy" :size="13" />{{ copiedCommand === p.id + ':ssh' ? t('common.copied') : t('myaccess.ssh_copy') }}
+                </button>
+                <!-- port-also-sftp: an SSH port that also offers SFTP gets its second entry -->
+                <a v-if="p.alsoSftp && isSshPort(p) && !needsReservation(p)"
+                   :href="sftpUrl(r, p)"
+                   class="myaccess-port-link myaccess-port-sftp"
+                   :title="shellTitle('sftp', r, p)"
+                   @click="openShell($event, 'sftp', r, p)">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                       stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
+                       style="flex-shrink:0" aria-hidden="true">
+                    <path d="M1 4.5C1 3.7 1.7 3 2.5 3H6l1.5 2H13.5C14.3 5 15 5.7 15 6.5V12c0 .8-.7 1.5-1.5 1.5h-11C1.7 13.5 1 12.8 1 12V4.5z"/>
+                  </svg>
+                  <span class="mono">{{ p.port }}/{{ p.transport }}</span>
+                  <span>SFTP</span>
+                  <span v-if="p.defaultUser" class="mono muted">{{ p.defaultUser }}@</span>
+                </a>
+                <!-- port-sftp-copy: the sftp command, for Macs where sftp:// opens a media player -->
+                <button v-if="hasSftp(p) && !needsReservation(p)" type="button" class="btn btn-ghost btn-sm"
+                        :title="t('myaccess.cmd_copy_title', { cmd: shellCommand('sftp', r, p) })"
+                        :aria-label="t('myaccess.cmd_copy_title', { cmd: shellCommand('sftp', r, p) })"
+                        @click="copyShellCommand('sftp', r, p)">
+                  <Icon name="copy" :size="13" />{{ copiedCommand === p.id + ':sftp' ? t('common.copied') : t('myaccess.sftp_copy') }}
+                </button>
+                <!-- port-multi-links: the port's further links, one entry each -->
+                <template v-if="isWebPort(p) && !needsReservation(p)">
+                  <a v-for="(l, i) in (p.links || [])" :key="p.id + '-l' + i"
+                     :href="httpLinkUrl(r, p, l)" target="_blank" rel="noopener noreferrer"
+                     class="myaccess-port-link" @click="openLinkAsIp($event, r, p, l)"
+                     :title="httpLinkUrl(r, p, l) + ' — ' + t('myaccess.open_in_browser') + (l.host ? ' · ' + t('myaccess.shift_for_ip') : '')">
+                    <span>{{ l.label }}</span>
+                    <Icon name="external-link" :size="11" style="opacity:.6; flex-shrink:0" />
+                  </a>
+                </template>
               </template>
             </div>
           </div>

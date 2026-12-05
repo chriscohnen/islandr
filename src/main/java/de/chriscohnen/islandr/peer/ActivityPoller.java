@@ -53,6 +53,7 @@ public class ActivityPoller {
     @Inject PeerService peerService;
     @Inject SettingsService settingsSvc;
     @Inject WebhookDispatcher webhooks;
+    @Inject de.chriscohnen.islandr.audit.AuditService audit;
 
     /**
      * Runs every 30s. 30s + 5-minute live window means a real peer with a
@@ -88,7 +89,43 @@ public class ActivityPoller {
      * scheduledTick/tick split.
      */
     void tick() {
-        reconcileDrift(poll());
+        Set<String> live = poll();
+        reportForeignPeers(live);
+        reconcileDrift(live);
+    }
+
+    // Keyed by public key, in memory only: a restart reports every foreign peer once more, which
+    // costs one line each and spares a table. A key that left the interface is forgotten, so it
+    // is reported again if it comes back.
+    private final Set<String> reportedForeign = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private volatile Map<String, WgAdapter.PeerStatus> lastDump = Map.of();
+
+    /**
+     * wg-drift-alert: tells the admin about a peer on the interface that Islandr has no record
+     * of, once per peer — in the audit log and as the {@code wg.unmanaged_peer} webhook. Admin
+     * side only; nothing here reaches the portal. A null set means the interface did not answer.
+     */
+    @Transactional
+    void reportForeignPeers(Set<String> live) {
+        if (live == null) return;
+        Set<String> known = new java.util.HashSet<>();
+        for (Peer p : Peer.<Peer>listAll()) known.add(p.publicKey);
+        Set<String> foreign = new java.util.HashSet<>(live);
+        foreign.removeAll(known);
+        reportedForeign.retainAll(foreign);
+        for (String key : foreign) {
+            if (!reportedForeign.add(key)) continue;
+            WgAdapter.PeerStatus st = lastDump.get(key);
+            Map<String, Object> detail = new java.util.LinkedHashMap<>();
+            detail.put("publicKey", key);
+            detail.put("allowedIps", st == null ? "" : st.allowedIps());
+            detail.put("endpoint", st == null || st.endpoint() == null ? "" : st.endpoint());
+            audit.logEvent("system:wg_drift", "wg.unmanaged_peer", "WgPeer:" + key, detail);
+            webhooks.publish(de.chriscohnen.islandr.webhook.WebhookEventType.WG_UNMANAGED_PEER,
+                    "system:wg_drift", "WgPeer:" + key, detail);
+            LOG.warnf("peer on '%s' that Islandr does not know: %s (allowed-ips %s)",
+                    wgInterface, key, detail.get("allowedIps"));
+        }
     }
 
     /** @return the public keys the interface currently carries. */
@@ -108,6 +145,7 @@ public class ActivityPoller {
         for (WgAdapter.PeerStatus s : statuses) {
             byPubkey.put(s.publicKey(), s);
         }
+        lastDump = byPubkey;
 
         if (statuses.isEmpty()) {
             detectConnectionTransitions(Instant.now());

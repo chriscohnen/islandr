@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>Notes for callers:
  * <ul>
- *   <li>{@link #genKeypair()} runs anywhere {@code wg} is installed (Linux, macOS via brew).
+ *   <li>{@link #genKeypair()} and the other key operations run in the JVM ({@link WgKeys}); {@code wg} is not needed for them.
  *   <li>{@link #setPeer}/{@link #removePeer}/{@link #showPeers} need a live kernel interface
  *       — Linux production target only. Calling these on macOS without a userspace tunnel
  *       up will throw; that is expected and why dev defaults to {@code mock} mode.
@@ -32,6 +32,7 @@ public class RealWgAdapter implements WgAdapter {
     private static final int CALL_TIMEOUT_SECONDS = 5;
 
     private final boolean useSudo;
+    private final WgKeys keys = new WgKeys();
 
     /** Directory the short-lived preshared-key file is created in; empty means
      *  the JVM's temp directory. See {@link #createPskFile(String)}. */
@@ -52,22 +53,20 @@ public class RealWgAdapter implements WgAdapter {
         this.pskDir = pskDir == null ? "" : pskDir;
     }
 
+    // Keys are made in-process, see WgKeys: `wg` is only needed for set/show.
     @Override
     public Keypair genKeypair() {
-        // Key generation does not touch the kernel interface — never sudo.
-        String privateKey = runCapture(new String[]{"wg", "genkey"}, null, false).trim();
-        return new Keypair(privateKey, derivePublicKey(privateKey));
+        return keys.genKeypair();
     }
 
     @Override
     public String derivePublicKey(String privateKey) {
-        // Pure userspace crypto — never sudo.
-        return runCapture(new String[]{"wg", "pubkey"}, privateKey, false).trim();
+        return keys.derivePublicKey(privateKey);
     }
 
     @Override
     public String genPsk() {
-        return runCapture(new String[]{"wg", "genpsk"}, null, false).trim();
+        return keys.genPsk();
     }
 
     @Override

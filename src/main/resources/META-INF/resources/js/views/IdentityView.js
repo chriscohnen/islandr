@@ -1,5 +1,5 @@
 import { defineComponent } from "vue";
-import { t, locale } from "/js/i18n.js";
+import { t, locale, relativeTime } from "/js/i18n.js";
 import { onEscape } from "/js/keyboard.js";
 import { Icon } from "/js/Icons.js";
 import { confirmDialog } from "/js/confirmDialog.js";
@@ -72,6 +72,10 @@ export default defineComponent({
       // report can name the field at fault instead of leaving the first wrong
       // one to surface as a login error later.
       testing: false,
+      syncSaving: false,
+      syncRunning: false,
+      syncError: null,
+      syncIntervals: [5, 10, 15, 30, 60],
       testReport: null,
       testError: null,
       // Set from ?consent= after Microsoft sends the browser back from the
@@ -245,6 +249,45 @@ export default defineComponent({
       } finally {
         this.testing = false;
       }
+    },
+    // Account-status sync (entra-auto-disable): saved on the spot, like a switch — the setting
+    // changes what the hub does on a timer, so it should not wait behind a form's Save button.
+    async setSync(patch) {
+      this.syncSaving = true;
+      this.syncError = null;
+      try {
+        const res = await fetch("/api/v1/identity/providers/microsoft", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        if (!res.ok) throw new Error(await errorTextOf(res));
+        await this.load();
+      } catch (e) {
+        this.syncError = e.message;
+      } finally {
+        this.syncSaving = false;
+      }
+    },
+    async runSyncNow() {
+      this.syncRunning = true;
+      this.syncError = null;
+      try {
+        const res = await fetch("/api/v1/identity/providers/microsoft/sync", { method: "POST" });
+        if (!res.ok) throw new Error(await errorTextOf(res));
+        await this.load();
+      } catch (e) {
+        this.syncError = e.message;
+      } finally {
+        this.syncRunning = false;
+      }
+    },
+    syncStatusText(p) {
+      if (!p.lastSyncAt) return t("identity.sync_never");
+      const when = relativeTime(p.lastSyncAt);
+      if (p.lastSyncStatus === "ok") return t("identity.sync_ok", { when, n: p.lastSyncDisabled });
+      if (p.lastSyncStatus === "blocked") return t("identity.sync_blocked", { when, message: p.lastSyncMessage || "" });
+      return t("identity.sync_failed", { when, message: p.lastSyncMessage || "" });
     },
     dismissTest() {
       this.testReport = null;
@@ -599,6 +642,38 @@ export default defineComponent({
         </div>
 
         <div v-if="testError" class="error-banner" style="margin-top: var(--space-3)">{{ testError }}</div>
+
+        <!-- Entra account status → Islandr (entra-auto-disable). Off by default: it needs the
+             Graph permission User.Read.All and calls Microsoft on a timer. -->
+        <div v-if="activeProvider.providerKey === 'microsoft'" class="callout callout-info" style="margin-top: var(--space-4)">
+          <div style="width: 100%">
+            <label style="display: flex; gap: var(--space-2); align-items: center; font-weight: 600">
+              <input type="checkbox" :checked="activeProvider.syncAccountStatus" :disabled="syncSaving"
+                     @change="setSync({ syncAccountStatus: $event.target.checked })" />
+              {{ t('identity.sync_title') }}
+            </label>
+            <p style="margin: var(--space-2) 0 0">{{ t('identity.sync_desc') }}</p>
+            <template v-if="activeProvider.syncAccountStatus">
+              <div style="display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; margin-top: var(--space-3)">
+                <label for="syncInterval" class="muted">{{ t('identity.sync_interval') }}</label>
+                <select id="syncInterval" class="input" style="width: auto" :disabled="syncSaving"
+                        :value="activeProvider.syncIntervalMinutes"
+                        @change="setSync({ syncIntervalMinutes: Number($event.target.value) })">
+                  <option v-for="m in syncIntervals" :key="m" :value="m">{{ t('identity.sync_every', { n: m }) }}</option>
+                </select>
+                <button class="btn btn-ghost btn-sm" :disabled="syncRunning" @click="runSyncNow">
+                  {{ syncRunning ? t('identity.sync_running') : t('identity.sync_now') }}
+                </button>
+              </div>
+              <div style="margin-top: var(--space-2)"
+                   :style="activeProvider.lastSyncStatus && activeProvider.lastSyncStatus !== 'ok' ? 'color: var(--warning-fg)' : ''">
+                <span aria-hidden="true">{{ !activeProvider.lastSyncAt ? '–' : (activeProvider.lastSyncStatus === 'ok' ? '✓' : '✕') }}</span>
+                {{ syncStatusText(activeProvider) }}
+              </div>
+            </template>
+            <div v-if="syncError" class="error-banner" style="margin-top: var(--space-2)">{{ syncError }}</div>
+          </div>
+        </div>
 
         <div v-if="testReport" class="callout" :class="testReport.ok ? 'callout-ok' : 'callout-warning'"
              style="margin-top: var(--space-3)">

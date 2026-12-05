@@ -39,21 +39,39 @@ class AllowedIpsCalculatorTest {
     }
 
     @Test
-    void split_withSupernet_appendsSupernet() {
+    void split_withSupernet_replacesTheVpnSubnetItCovers() {
         String result = AllowedIpsCalculator.compute(
                 "SPLIT", "AUTO", null,
                 "10.8.0.0/24", null, "10.0.0.0/8", null,
                 null, false);
-        assertThat(result).isEqualTo("10.8.0.0/24, 10.0.0.0/8");
+        assertThat(result).isEqualTo("10.0.0.0/8");
     }
 
     @Test
-    void split_dualStackWithSupernet_ordersVpnV4V6ThenSupernet() {
+    void split_supernetNotCoveringTheVpnSubnet_keepsBoth() {
+        String result = AllowedIpsCalculator.compute(
+                "SPLIT", "AUTO", null,
+                "192.168.77.0/24", null, "10.0.0.0/8", null,
+                null, false);
+        assertThat(result).isEqualTo("192.168.77.0/24, 10.0.0.0/8");
+    }
+
+    @Test
+    void split_vpnSubnetGivenAsHubAddress_isStillRecognisedAsCovered() {
+        String result = AllowedIpsCalculator.compute(
+                "SPLIT", "AUTO", null,
+                "10.77.140.1/24", null, "10.0.0.0/8", null,
+                null, false);
+        assertThat(result).isEqualTo("10.0.0.0/8");
+    }
+
+    @Test
+    void split_dualStackWithSupernet_listsV6ThenSupernet_theCoveredV4SubnetLeftOut() {
         String result = AllowedIpsCalculator.compute(
                 "SPLIT", "AUTO", null,
                 "10.8.0.0/24", "fd11::/64", "10.0.0.0/8", null,
                 null, false);
-        assertThat(result).isEqualTo("10.8.0.0/24, fd11::/64, 10.0.0.0/8");
+        assertThat(result).isEqualTo("fd11::/64, 10.0.0.0/8");
     }
 
     @Test
@@ -136,7 +154,7 @@ class AllowedIpsCalculatorTest {
                 "SPLIT", "AUTO", null,
                 "10.8.0.0/24", null, "10.0.0.0/8", List.of("10.20.0.0/16"),
                 null, false);
-        assertThat(result).isEqualTo("10.8.0.0/24, 10.0.0.0/8");
+        assertThat(result).isEqualTo("10.0.0.0/8");
     }
 
     @Test
@@ -145,7 +163,7 @@ class AllowedIpsCalculatorTest {
                 "SPLIT", "AUTO", null,
                 "10.8.0.0/24", null, "10.0.0.0/8", List.of("192.168.1.0/24"),
                 null, false);
-        assertThat(result).isEqualTo("10.8.0.0/24, 10.0.0.0/8, 192.168.1.0/24");
+        assertThat(result).isEqualTo("10.0.0.0/8, 192.168.1.0/24");
     }
 
     @Test
@@ -155,7 +173,7 @@ class AllowedIpsCalculatorTest {
                 "10.8.0.0/24", null, "10.0.0.0/8",
                 List.of("10.20.0.0/16", "192.168.1.0/24", "172.16.5.0/24"),
                 null, false);
-        assertThat(result).isEqualTo("10.8.0.0/24, 10.0.0.0/8, 192.168.1.0/24, 172.16.5.0/24");
+        assertThat(result).isEqualTo("10.0.0.0/8, 192.168.1.0/24, 172.16.5.0/24");
     }
 
     @Test
@@ -182,6 +200,6 @@ class AllowedIpsCalculatorTest {
                 "SPLIT", "AUTO", null,
                 "10.8.0.0/24", null, "10.0.0.0/8", List.of(),
                 null, false);
-        assertThat(result).isEqualTo("10.8.0.0/24, 10.0.0.0/8");
+        assertThat(result).isEqualTo("10.0.0.0/8");
     }
 }

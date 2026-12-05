@@ -108,6 +108,23 @@ public class EdgeHub extends PanacheEntityBase {
     @Column(name = "last_sync_at")
     public Instant lastSyncAt;
 
+    /**
+     * edge-online-status: how long after its last report an edge hub still counts as online.
+     * Two minutes is four polls at the agent's default of 30 s; one lost poll does not flip it.
+     * One constant, so a setting (or three times the agent's own interval) can replace it later.
+     */
+    public static final java.time.Duration ONLINE_WINDOW = java.time.Duration.ofMinutes(2);
+
+    public static final String REPORT_ONLINE = "ONLINE";
+    public static final String REPORT_STALE = "STALE";
+    public static final String REPORT_NEVER = "NEVER";
+
+    /** What the hub can tell from the last report: ONLINE, STALE (older than the window) or NEVER. */
+    public String reportState(Instant now) {
+        if (lastSyncAt == null) return REPORT_NEVER;
+        return lastSyncAt.isBefore(now.minus(ONLINE_WINDOW)) ? REPORT_STALE : REPORT_ONLINE;
+    }
+
     /** edge-status-plan-fields: the reason the agent gave for refusing the last plan; null when it applied. */
     @Column(name = "plan_rejected", length = 500)
     public String planRejected;

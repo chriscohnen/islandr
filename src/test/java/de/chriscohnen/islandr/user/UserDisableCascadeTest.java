@@ -122,6 +122,43 @@ class UserDisableCascadeTest {
                 .body("enabled", equalTo(false));
     }
 
+    /** user-enable-restores-peers: the admin names the devices to switch back on; the rest stay off. */
+    @Test
+    void enablingUser_switchesOnExactlyTheChosenPeers() {
+        String userId = createUser();
+        String chosen = createPeer(userId, "chosen");
+        String left = createPeer(userId, "left-off");
+
+        given().contentType("application/json").body("{ \"enabled\": false }")
+                .when().put("/api/v1/users/" + userId + "/enabled").then().statusCode(200);
+
+        given().contentType("application/json")
+                .body("{ \"enabled\": true, \"restorePeerIds\": [\"" + chosen + "\"] }")
+                .when().put("/api/v1/users/" + userId + "/enabled")
+                .then().statusCode(200).body("enabled", equalTo(true));
+
+        given().when().get("/api/v1/peers/" + chosen).then().statusCode(200).body("enabled", equalTo(true));
+        given().when().get("/api/v1/peers/" + left).then().statusCode(200).body("enabled", equalTo(false));
+    }
+
+    /** A peer id that belongs to somebody else is ignored, not enabled. */
+    @Test
+    void enablingUser_neverSwitchesOnAnotherUsersPeer() {
+        String userId = createUser();
+        String otherUser = createUser();
+        String foreign = createPeer(otherUser, "foreign");
+        given().contentType("application/json").body("{ \"enabled\": false }")
+                .when().put("/api/v1/peers/" + foreign + "/enabled").then().statusCode(200);
+        given().contentType("application/json").body("{ \"enabled\": false }")
+                .when().put("/api/v1/users/" + userId + "/enabled").then().statusCode(200);
+
+        given().contentType("application/json")
+                .body("{ \"enabled\": true, \"restorePeerIds\": [\"" + foreign + "\"] }")
+                .when().put("/api/v1/users/" + userId + "/enabled").then().statusCode(200);
+
+        given().when().get("/api/v1/peers/" + foreign).then().statusCode(200).body("enabled", equalTo(false));
+    }
+
     @Test
     void disablingAlreadyDisabledPeer_isANoOp_notAnError() {
         String userId = createUser();
