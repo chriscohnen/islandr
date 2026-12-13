@@ -12,6 +12,8 @@ Where a change has a rationale worth reading before you rely on it, the linked A
 
 - Added: the hub can sign in to Microsoft Entra ID with a certificate instead of a client secret. Islandr generates the key pair, only the certificate goes to Microsoft, and the secret keeps working next to it; a renewal runs with two certificates at once, so no sign-in fails, and the Identity page warns 60 days before expiry
 - Changed: the Cloudflare notes in the proxy guide name the "Browser Cache TTL" setting, whose default keeps the old front end in the browser for up to four hours after an update
+- Changed: the README is half as long — release notes live in this changelog, and edge hubs are listed under the roadmap instead of in a banner
+- Changed: the security policy names the supported versions, the reporting routes (GitHub private reporting or mail) and its scope
 
 ## 1.6.0
 
