@@ -122,6 +122,11 @@ than amended — the private-key question must be answered first.
   or maintaining a denylist Islandr enforces on every reconcile. Neither is
   built; the dashboard makes the peers visible and the import makes them
   manageable, which is where 0.21.0 stops.
+- Islandr removes from the interface only keys it once set itself. A peer it
+  deletes while the proxy is down, or whose removal fails, goes on a list of
+  pending removals (`pending_peer_removals`) that is retried every few minutes
+  and on each reconcile until the removal succeeds. A key that is not on the
+  list, such as a peer added by hand, is never removed.
 - Backup/restore semantics stay clean: the database is the whole of Islandr's
   peer state, so `docs/install.md`'s backup instructions need no file-level
   coordination with `/etc/wireguard`.

@@ -95,7 +95,7 @@ export const peerModalMixin = {
       importPublicKey: "",
       importPrivateKey: "",
       // PSK (create form)
-      generatePresharedKey: false,
+      generatePresharedKey: true,
       // PSK (edit form): null = no change, "rotate" = regenerate, "remove" = clear
       pskAction: null,
       editHasPsk: false,
@@ -178,7 +178,7 @@ export const peerModalMixin = {
       this.importMode = "generate";
       this.importPublicKey = "";
       this.importPrivateKey = "";
-      this.generatePresharedKey = false;
+      this.generatePresharedKey = true;
       this.peerError = null;
       this.secret = null;
       this.secretIsReshow = false;
@@ -828,7 +828,7 @@ export const peerModalTemplate = `
           <label class="key-mode-option" style="margin-top: var(--space-4); cursor: pointer">
             <input type="checkbox" v-model="generatePresharedKey" style="flex-shrink:0" />
             <div>
-              <div class="key-mode-title">{{ t('peer.psk_enable') }} <span class="badge" style="margin-left: 6px; background: var(--surface-2); color: var(--fg2); font-size: var(--text-xs)">optional</span></div>
+              <div class="key-mode-title">{{ t('peer.psk_enable') }}</div>
               <div class="key-mode-hint">{{ t('peer.psk_enable_hint') }}</div>
             </div>
           </label>

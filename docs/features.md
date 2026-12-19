@@ -20,6 +20,8 @@ specific need. The short version of what the product *is* lives in the
 - Peers: client and site types, IPv4 with optional **IPv6 dual-stack**, IP suggestion, CIDR-overlap validation, per-peer MTU
 - Server-side keypairs or admin-imported public keys; **private-key retention** in three modes — `never` (default), `plaintext`, `encrypted` (AES-256-GCM)
 - QR code + `.conf` download as a one-time secret; **import existing peers** from a live `wg0`
+- **A pre-shared key for every new device by default**, from the admin dialog and from the self-service portal (switchable under Settings). A device without one is marked in the peer list and in "My access", where its owner can add one; rotating a device's key brings a fresh pre-shared key with it
+- **Search in the peer list** by name, IP address, owner, routed network or public key
 - **Admin-triggered key rotation** — regenerate a peer's keypair in place for compromised-device response, instead of deleting and recreating the peer; explicit confirmation required, rotation timestamps tracked separately for key and PSK ([#46](https://github.com/chriscohnen/islandr/issues/46))
 - **Peer-Scheduler** — a recurring weekly time window that auto-enables/disables a peer, plus a terminal `validUntil` expiry that disables it for good regardless of any open window — closes the long-requested "contractor/trial device shouldn't need an admin to remember to remove it" ([#47](https://github.com/chriscohnen/islandr/issues/47), closes [#10](https://github.com/chriscohnen/islandr/issues/10))
 - **Tri-state connection status** — Connected / Stale / Disconnected badges with absolute time thresholds, instead of a binary online/offline read of the last handshake
@@ -46,8 +48,11 @@ specific need. The short version of what the product *is* lives in the
 - **DNS resolver for resource names** — opt-in, hand-rolled UDP/TCP resolver authoritative for the managed resource zone (per-site subdomains), ACL-filtered per querying peer, everything else forwarded upstream unparsed ([ADR-0023](adr/0023-resource-dns-resolver-hand-rolled.md))
 - **Dashboard traffic-tier topology** — network/topology links colour by actual traffic volume, not just handshake recency
 - **External networks (partners)** — a site of kind *external* is a partner's public range that only admits fixed source addresses; it carries up to 16 address ranges, each routed to devices, masqueraded through the hub's own address and covered by grants like any network. Drawn in the topology with a dashed arrow from the hub; never scanned.
+- **Wildcard names per resource** — a resource can also answer `<app>.<name>`, one level below its DNS name and aliases, for a host behind a reverse proxy that issues one name per app; an exact name elsewhere wins.
 - **DNS history on the dashboard** — the DNS tile shows queries per minute for the last 30 minutes, split into answered locally and forwarded.
 - nftables ruleset generation with atomic, cold-start-safe reload
+- **TCP segment size is clamped for all traffic over the tunnel**, from the interface's MTU, so connections to partner networks or the internet through the hub no longer stall at the TLS handshake; no `TCPMSS` rule in `wg0.conf` is needed
+- **Other firewalls on the hub are noticed** — if ufw, Docker or iptables-nft drop forwarded traffic by default, the Firewall page says so and, with ufw, shows the `ufw route allow` command for each partner range. Read-only: Islandr never changes those firewalls
 - **Docker without `NET_ADMIN`** — unprivileged container plus a host-side socket proxy ([ADR-0012](adr/0012-docker-socket-proxy.md))
 - Enforcement state is always visible — direct, via proxy, or degraded. Nothing is ever silently unenforced
 - Activity poller and live handshake indicators (last seen, endpoint, rx/tx)
@@ -82,13 +87,14 @@ running an office on. What is missing is tracked as `edge-plan-peers` and
 
 **Operations**
 - **Built-in TLS termination** — starts on a placeholder certificate, hot-swaps to your uploaded one at runtime, no reverse proxy required ([ADR-0015](adr/0015-builtin-tls-termination.md))
-- **Network suggestions in Settings** — a split-tunnel supernet for your internal networks (wide or narrow, applied with one click) and, on a new install, a random VPN subnet in four sizes that says how many peers it holds; the VPN subnet is left out of AllowedIPs when the supernet already covers it
+- **Network suggestions in Settings** — a split-tunnel supernet for your internal networks (wide or narrow, applied with one click) and, on a new install, a random VPN subnet in four sizes, each labelled with the number of devices it can hold; the VPN subnet is left out of AllowedIPs when the supernet already covers it
 - **Automatic Let's Encrypt certificates** — set a domain and islandr requests, installs, and renews the certificate itself via a hand-rolled ACME client ([ADR-0019](adr/0019-acme-hand-rolled-client.md))
 - **DNS-01 challenge** as an alternative to HTTP-01, including a manual no-API-token mode for registrars without a supported DNS API ([ADR-0020](adr/0020-dns01-challenge-with-manual-mode.md), [#41](https://github.com/chriscohnen/islandr/issues/41))
 - **CSR generation for the Origin Certificate** — generate a private key + certificate signing request in-app instead of shelling out to `openssl` ([#42](https://github.com/chriscohnen/islandr/issues/42))
 - **Connection activity heatmap** — peers × days, coloured by traffic volume rather than plain presence, so a device gone quiet stands out at a glance and a hover shows connection duration or ↓/↑ MB. Site gateways are set apart from client devices, since a quiet day means something different for each
 - Google Workspace user import (the service-account JSON is encrypted at rest)
 - Audit log with cursor pagination and actor/action/target filters
+- **The audit log cannot be deleted from the console or the API** — entries leave it only through a retention setting (keep everything by default, otherwise at least 30 days), and the removal is itself logged
 - Config **export/import** as a JSON snapshot, with preview and confirm
 - **External API for automation** — a separate, versioned `/api/external/v1` surface, authenticated by admin-issued API keys (one-time reveal, hashed at rest, instantly revocable) instead of a session cookie; a hand-written OpenAPI spec (`GET /api/openapi.yml`) documents it. Read access to peers, users, sites, resources, roles, effective grants and the audit log; a user or a single peer can be disabled. A port-limited grant carries its ports as values — transport included — not only as display labels, so it can be turned into a rule. Growing incrementally ([ADR-0026](adr/0026-external-api-facade.md), [#15](https://github.com/chriscohnen/islandr/issues/15))
 - **Webhooks** — signed event notifications (HMAC) or Gotify pushes for peer connect/disconnect/enable/disable, ACL grant changes, backups failing, firewall apply failures, certificate renewals, device-discovery scans and user lifecycle (`user.created`, `user.updated`, `user.enabled`, `user.disabled`, `user.deleted`); each delivery is recorded and retried.

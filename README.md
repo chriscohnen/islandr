@@ -31,8 +31,6 @@ Peers, users, group-based ACLs and a self-service portal — one native binary, 
 
 ## Who is this for?
 
-Small teams, homelabs and remote-first setups that want **sovereign WireGuard access management** without a SaaS control plane:
-
 Small teams, homelabs, and remote-first setups that want **sovereign WireGuard access management** without a SaaS control plane:
 
 - Your ISP gives you CG-NAT and no fixed IPv4
@@ -43,7 +41,7 @@ Small teams, homelabs, and remote-first setups that want **sovereign WireGuard a
 
 Islandr configures the **native WireGuard client** on every device — no proprietary client app to install, trust, or audit. It is **hub-and-spoke by design**: a device connects to one gateway and reaches everything through it, so access control is enforced where the traffic passes.
 
-Islandr is **not** Zero Trust Network Access. It is managed VPN access with network segmentation — simpler, cheaper, fully under your control. If you need ZTNA, look at Teleport. If two devices and manual key files are enough, `wg-easy` is simpler. If a SaaS control plane is fine, Tailscale is excellent.
+Islandr is **not** Zero Trust Network Access. It is managed VPN access with network segmentation — simpler, cheaper, fully under your control. If you need ZTNA, use a dedicated ZTNA product. If two devices and manual key files are enough, a plain WireGuard config editor is simpler. If a SaaS control plane is fine, a managed mesh VPN is the easier choice.
 
 ## What it does
 

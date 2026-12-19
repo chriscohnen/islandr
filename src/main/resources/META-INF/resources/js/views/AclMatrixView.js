@@ -601,7 +601,7 @@ export default defineComponent({
     <div class="page-header">
       <h1>{{ t('acl.title') }}</h1>
       <div style="display: flex; gap: var(--space-3); align-items: center">
-        <span v-if="dirty" class="badge" style="background: #FBBF24; color: #1F2937">
+        <span v-if="dirty" class="badge badge-warning">
           {{ dirtyBadgeLabel }}
         </span>
         <button class="btn btn-ghost btn-sm" :disabled="!dirty" @click="discardAll">{{ t('acl.discard_btn') }}</button>
@@ -727,7 +727,7 @@ export default defineComponent({
               <td v-for="role in roles" :key="role.id" style="text-align: center; vertical-align: middle">
                 <button class="btn btn-ghost btn-sm"
                         style="min-width: 60px; font-family: var(--font-mono); font-size: var(--text-md); text-transform: none; letter-spacing: 0"
-                        :style="isCellDirty(role.id, r.id) ? 'box-shadow: 0 0 0 2px #FBBF24 inset' : ''"
+                        :style="isCellDirty(role.id, r.id) ? 'box-shadow: 0 0 0 2px var(--warning-solid) inset' : ''"
                         @click="onCellClick(role.id, r)">
                   {{ cellLabel(role.id, r) }}
                 </button>

@@ -32,6 +32,7 @@ public class RulesetService {
     @Inject AuditService audit;
     @Inject EnforcementStatus enforcement;
     @Inject BootTableState bootTable;
+    @Inject ForeignForwardCheck foreignForward;
     @Inject de.chriscohnen.islandr.webhook.WebhookDispatcher webhooks;
 
     /**
@@ -121,6 +122,8 @@ public class RulesetService {
         if (bootTable.needsHandover()) {
             bootTable.record(adapter.removeBootTable());
         }
+        // Read-only look at other firewalls on the forward hook; never throws.
+        foreignForward.refresh();
         state.lastStatus = FirewallState.OK;
         state.lastOkAt = state.lastAttemptAt;
         state.ruleCount = snap.ruleCount();

@@ -2,6 +2,7 @@ package de.chriscohnen.islandr.peer;
 
 import de.chriscohnen.islandr.audit.AuditService;
 import de.chriscohnen.islandr.firewall.RulesetService;
+import de.chriscohnen.islandr.user.User;
 import de.chriscohnen.islandr.webhook.WebhookDispatcher;
 import de.chriscohnen.islandr.webhook.WebhookEventType;
 import io.quarkus.scheduler.Scheduled;
@@ -34,6 +35,9 @@ import java.util.Map;
  *       an edge this way; accepted as a known v1 limitation rather than
  *       persisting extra state to make this fully robust.</li>
  * </ol>
+ *
+ * <p>A schedule never switches a peer <em>on</em> whose owner is locked or past their access
+ * window: locked stays locked.</p>
  *
  * <p>A peer with {@link Peer#deletionRequestedAt} set is skipped by passes 2
  * and 3 regardless of {@code enabledSource}: its owner asked for it to be
@@ -72,7 +76,12 @@ public class PeerScheduleJob {
      *  scheduledReconcile/reconcileNow split). */
     @Transactional
     void tick() {
-        Instant now = Instant.now();
+        tick(Instant.now());
+    }
+
+    /** As {@link #tick()} at a given instant, so a test can pin the window edge. */
+    @Transactional
+    void tick(Instant now) {
         boolean anyChanged = false;
 
         anyChanged |= disableExpiredPeers(now);
@@ -104,6 +113,7 @@ public class PeerScheduleJob {
             // hasn't gotten to the final delete yet.
             if (p.deletionRequestedAt != null) continue;
             boolean shouldBeEnabled = schedules.evaluateWindow(s, now);
+            if (shouldBeEnabled && ownerBlocked(p, now)) continue;
             if (p.enabled != shouldBeEnabled) {
                 flip(p, shouldBeEnabled, "schedule");
                 changed = true;
@@ -123,6 +133,7 @@ public class PeerScheduleJob {
             boolean nowActive = schedules.evaluateWindow(s, now);
             boolean wasActive = schedules.evaluateWindow(s, previousTick);
             if (nowActive != wasActive) {
+                if (nowActive && ownerBlocked(p, now)) continue;
                 // An open<->close edge just happened — it wins over the
                 // standing manual override, which is exactly the "manual
                 // wins until the next transition" contract.
@@ -131,6 +142,17 @@ public class PeerScheduleJob {
             }
         }
         return changed;
+    }
+
+    /**
+     * The owner is locked or past their access window. A schedule may switch a device off for
+     * them but never back on: {@code UserAccessService.withdrawPeerAccess} leaves such a peer
+     * "manual", which the edge pass would otherwise overrule at the next window opening.
+     */
+    private static boolean ownerBlocked(Peer p, Instant now) {
+        if (p.userId == null) return false;
+        User owner = User.findById(p.userId);
+        return owner != null && !owner.accessAllowedAt(now);
     }
 
     private static boolean isExpired(Peer p, Instant now) {

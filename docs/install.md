@@ -204,7 +204,7 @@ The `/var/lib/islandr` bind mount is shared with the proxy: islandr writes the v
 
 If you're extending an evaluation setup from [step 2](#2-create-dockercomposeyml) that had no explicit `volumes:` entry, your existing config lives in an **anonymous** volume (from the image's `VOLUME /var/lib/islandr`), not at this new bind-mount path — switching to the bind mount above starts the container against an empty `/var/lib/islandr` unless you back it up first.
 
-Easiest: in the Admin Console, **Settings → Config export/import**, export a JSON snapshot before switching, then import it once the container is back up on the new mount. Alternatively, copy the raw volume contents across (also captures the SQLite DB itself, not just the config):
+Easiest: in the Admin Console, **Settings → Config export/import**, export a JSON snapshot before switching, then import it once the container is back up on the new mount. Tick **Include secrets** for a snapshot you mean to restore: without it the file carries no private keys, passwords, client secrets, API keys or webhooks, so a restore from it leaves those empty, and the file is safer to hand to someone else. Pre-shared keys have their own box, ticked by default: without them every device keeps a configuration the restored hub no longer answers. Alternatively, copy the raw volume contents across (also captures the SQLite DB itself, not just the config):
 
 ```bash
 docker inspect <container> --format '{{ range .Mounts }}{{ .Name }} -> {{ .Destination }}{{ "\n" }}{{ end }}'
@@ -244,6 +244,29 @@ enter the first as the CIDR and add the others under **Add address range**. Ever
 is routed, masqueraded and covered by grants alike. Devices that are already set up
 route a new range only after their configuration is imported again. A site holds up
 to 16 ranges, they must not overlap, and only external networks can have more than one.
+
+Islandr clamps the TCP segment size of every connection that crosses the WireGuard
+interface to what the tunnel carries (the interface's MTU minus the headers; the
+rules `islandr:mss-clamp` sit at the top of the forward chain). A hub whose
+`wg0.conf` used to carry `iptables -t mangle ... -j TCPMSS --clamp-mss-to-pmtu`
+or `nft ... maxseg size set` lines in `PostUp` and `PreDown` can drop them; keeping
+them does no harm, both sides set the same value. If Docker, ufw or another firewall
+also drops forwarded packets, it needs its own allow rule for the partner range;
+Islandr's `accept` is not the last word.
+
+Islandr also looks at the hub's other firewalls. After each successful apply it
+reads the kernel ruleset (read-only) and, if another base chain on the forward
+hook has `policy drop` (ufw, Docker, iptables-nft), the **Firewall** page says so,
+with a ready-to-run command per partner range when ufw is present, for example
+`ufw route allow in on wg0 out on eth0 to 203.0.113.0/28`. Islandr never writes
+to those firewalls. In the Docker/socket-proxy setup no change is needed once the
+proxy is updated. On a native install add one line to `/etc/sudoers.d/islandr`
+(`visudo -c` afterwards); without it the page shows that the check could not run:
+
+```bash
+echo "islandr ALL=(root) NOPASSWD: $(command -v nft) -j list ruleset" | sudo tee -a /etc/sudoers.d/islandr
+sudo visudo -c
+```
 
 A partner behind a content delivery network is a poor fit for fixed ranges: its
 addresses change, and a browser may resolve the name to an address you did not

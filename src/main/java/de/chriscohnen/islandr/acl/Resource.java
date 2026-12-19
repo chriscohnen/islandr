@@ -89,6 +89,12 @@ public class Resource extends PanacheEntityBase {
     @Column(name = "dns_flat", nullable = false, columnDefinition = "INTEGER")
     public boolean dnsFlat = false;
 
+    /** When true, {@code <label>.<name>} resolves to this resource too, for its main name and
+     *  every alias — one label deep, like a wildcard certificate. An exact name elsewhere wins.
+     *  Meaningless unless {@code dnsName} is set. */
+    @Column(name = "dns_wildcard", nullable = false, columnDefinition = "INTEGER")
+    public boolean dnsWildcard = false;
+
     /** The public name of a partner machine in an external network, for portal
      *  links only. A full host name, outside the hub's zone, not unique (a
      *  service behind a CDN has several addresses under one name) and never

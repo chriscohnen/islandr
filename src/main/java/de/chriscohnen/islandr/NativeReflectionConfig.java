@@ -128,6 +128,8 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
         HostHealthDto.Snapshot.class,
 
         FirewallDto.Response.class,
+        de.chriscohnen.islandr.firewall.ForeignForwardCheck.Result.class,
+        de.chriscohnen.islandr.firewall.ForeignForwardCheck.Chain.class,
 
         AuditDto.Response.class,
 

@@ -35,6 +35,9 @@ public final class IpSubnet {
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("Invalid prefix in CIDR: " + cidr);
         }
+        if (!de.chriscohnen.islandr.validation.IpLiteral.isIp(host)) {
+            throw new IllegalArgumentException("Invalid IP address in CIDR: " + host);
+        }
         InetAddress addr;
         try {
             addr = InetAddress.getByName(host);

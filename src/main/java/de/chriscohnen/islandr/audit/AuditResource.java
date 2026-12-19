@@ -1,11 +1,8 @@
 package de.chriscohnen.islandr.audit;
 
 import de.chriscohnen.islandr.auth.Auth;
-import de.chriscohnen.islandr.auth.AuthContext;
 import jakarta.inject.Inject;
-import jakarta.transaction.Transactional;
 import jakarta.ws.rs.Consumes;
-import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
@@ -13,11 +10,9 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.container.ContainerRequestContext;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
-import jakarta.ws.rs.core.Response;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Read-side of the audit log. Admin-only. Cursor pagination via
@@ -46,27 +41,6 @@ public class AuditResource {
         Instant before = (beforeIso == null || beforeIso.isBlank()) ? null : parseIso(beforeIso);
         return auditService.query(before, actor, action, limit)
                 .stream().map(AuditDto.Response::from).toList();
-    }
-
-    /**
-     * Purge all entries older than {@code before}. The deletion itself is
-     * written as a new audit row (audit.purge) so the log of who deleted what
-     * is never silent. Returns the number of deleted rows.
-     */
-    @DELETE
-    @Transactional
-    public Response purge(@Context ContainerRequestContext ctx,
-                          @QueryParam("before") String beforeIso) {
-        AuthContext a = Auth.requireAdmin(ctx);
-        if (beforeIso == null || beforeIso.isBlank()) {
-            throw new jakarta.ws.rs.BadRequestException(
-                    "'before' query param is required (ISO-8601, e.g. 2026-01-01T00:00:00Z)");
-        }
-        Instant cutoff = parseIso(beforeIso);
-        long deleted = AuditLog.delete("createdAt < ?1", cutoff);
-        auditService.logEvent(a.principal(), "audit.purge", "AuditLog",
-                Map.of("before", beforeIso, "deletedCount", deleted));
-        return Response.ok(Map.of("deleted", deleted, "before", beforeIso)).build();
     }
 
     private static Instant parseIso(String iso) {

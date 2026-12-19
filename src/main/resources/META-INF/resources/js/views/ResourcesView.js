@@ -329,7 +329,7 @@ export default defineComponent({
     openCreate() {
       this.modal = "create";
       this.editId = null;
-      this.form = { name: "", ip: "", description: "", type: "computer", dnsName: "", dnsFlat: false, dnsAliasesText: "", ip6: "", mac: "", linkFqdn: "" };
+      this.form = { name: "", ip: "", description: "", type: "computer", dnsName: "", dnsFlat: false, dnsWildcard: false, dnsAliasesText: "", ip6: "", mac: "", linkFqdn: "" };
       this.formError = null;
       this.identifyResult = null;
     },
@@ -347,7 +347,7 @@ export default defineComponent({
       // in; accepting it is one explicit click (acceptDnsNameSuggestion).
       this.form = {
         name: r.name, ip: r.ip, description: r.description || "", type: r.type || "computer",
-        dnsName: r.dnsName || "", dnsFlat: !!r.dnsFlat, mac: r.mac || "",
+        dnsName: r.dnsName || "", dnsFlat: !!r.dnsFlat, dnsWildcard: !!r.dnsWildcard, mac: r.mac || "",
         dnsAliasesText: (r.dnsAliases || []).join(", "), ip6: r.ip6 || "", linkFqdn: r.linkFqdn || "",
       };
       this.formError = null;
@@ -1523,6 +1523,11 @@ export default defineComponent({
                 <label for="resDnsAliases" style="margin-top: var(--space-3)">{{ t('resources.field_dns_aliases') }} <span style="color:var(--fg3); font-weight:400">(optional)</span></label>
                 <input id="resDnsAliases" class="input mono" v-model="form.dnsAliasesText" :placeholder="t('resources.field_dns_aliases_ph')" />
                 <div class="field-hint">{{ t('resources.field_dns_aliases_hint') }}</div>
+                <label style="display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; user-select: none; margin-top: var(--space-2); font-family: var(--font-sans); font-size: var(--text-sm); color: var(--fg1); font-weight: 500; text-transform: none; letter-spacing: 0">
+                  <input type="checkbox" v-model="form.dnsWildcard" style="width: 16px; height: 16px; accent-color: var(--accent); margin: 0" />
+                  <span>{{ t('resources.field_dns_wildcard_label') }}</span>
+                </label>
+                <div class="field-hint" style="margin-top: var(--space-1)">{{ t('resources.field_dns_wildcard_hint') }}</div>
               </template>
             </div>
 

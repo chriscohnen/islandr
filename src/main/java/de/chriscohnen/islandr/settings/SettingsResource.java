@@ -37,6 +37,7 @@ public class SettingsResource {
 
     @Inject SettingsService settings;
     @Inject AuditService audit;
+    @Inject de.chriscohnen.islandr.audit.AuditRetentionJob auditRetention;
     @Inject WgAdapter wg;
     @Inject EncryptionService encSvc;
     @Inject TlsService tlsSvc;
@@ -160,6 +161,69 @@ public class SettingsResource {
                     java.util.Map.of("portalLinksUseDnsName", before),
                     java.util.Map.of("portalLinksUseDnsName", body.portalLinksUseDnsName()));
         }
+        return io.quarkus.narayana.jta.QuarkusTransaction.requiringNew().call(() -> toResponse(settings.get()));
+    }
+
+    /** psk-default-on: whether new devices get a pre-shared key by default. Own endpoint like {@code /portal-links}. */
+    @PUT
+    @Path("/psk-default")
+    public SettingsDto.Response setPskDefault(@Context ContainerRequestContext ctx,
+                                              SettingsDto.PskDefaultRequest body) {
+        AuthContext actor = Auth.requireAdmin(ctx);
+        boolean before = io.quarkus.narayana.jta.QuarkusTransaction.requiringNew().call(() -> {
+            Settings s = settings.get();
+            boolean old = s.pskByDefault;
+            s.pskByDefault = body.pskByDefault();
+            return old;
+        });
+        if (before != body.pskByDefault()) {
+            audit.logUpdate(actor.principal(), "settings.update", "Settings:singleton",
+                    java.util.Map.of("pskByDefault", before),
+                    java.util.Map.of("pskByDefault", body.pskByDefault()));
+        }
+        return io.quarkus.narayana.jta.QuarkusTransaction.requiringNew().call(() -> toResponse(settings.get()));
+    }
+
+    /** Smallest retention an admin can pick: a shorter log is no evidence of anything. */
+    static final int MIN_AUDIT_RETENTION_DAYS = 30;
+
+    /**
+     * audit-retention: how long audit entries are kept; 0 keeps them forever.
+     * The only way entries leave the log (there is no delete endpoint). The
+     * change itself is audited.
+     */
+    @PUT
+    @Path("/audit-retention")
+    public SettingsDto.Response setAuditRetention(@Context ContainerRequestContext ctx,
+                                                  @Valid SettingsDto.AuditRetentionRequest body) {
+        AuthContext actor = Auth.requireAdmin(ctx);
+        int days = body == null || body.days() == null ? 0 : body.days();
+        if (days != 0 && days < MIN_AUDIT_RETENTION_DAYS) {
+            throw new jakarta.ws.rs.BadRequestException(
+                    "retention must be 0 (keep forever) or at least " + MIN_AUDIT_RETENTION_DAYS + " days");
+        }
+        // Entries past the new window go at once, not at the next daily run, so the
+        // admin sees the effect. That cannot be undone, so it needs a yes first.
+        long affected = auditRetention.countPast(days, java.time.Instant.now());
+        if (affected > 0 && !Boolean.TRUE.equals(body == null ? null : body.confirm())) {
+            throw new jakarta.ws.rs.WebApplicationException(
+                    jakarta.ws.rs.core.Response.status(409)
+                            .type(jakarta.ws.rs.core.MediaType.APPLICATION_JSON)
+                            .entity(java.util.Map.of("wouldDelete", affected))
+                            .build());
+        }
+        int before = io.quarkus.narayana.jta.QuarkusTransaction.requiringNew().call(() -> {
+            Settings s = settings.get();
+            int old = s.auditRetentionDays;
+            s.auditRetentionDays = days;
+            return old;
+        });
+        if (before != days) {
+            audit.logUpdate(actor.principal(), "settings.update", "Settings:singleton",
+                    java.util.Map.of("auditRetentionDays", before),
+                    java.util.Map.of("auditRetentionDays", days));
+        }
+        if (days > 0) auditRetention.prune(java.time.Instant.now());
         return io.quarkus.narayana.jta.QuarkusTransaction.requiringNew().call(() -> toResponse(settings.get()));
     }
 

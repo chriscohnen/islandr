@@ -1118,6 +1118,24 @@ class PeerResourceTest {
                 .body("peer.hasPresharedKey", equalTo(true));
     }
 
+    /** psk-default-on: without the field a device gets a pre-shared key; only an explicit false leaves it out. */
+    @Test
+    void newPeer_getsAPresharedKeyUnlessExplicitlyDeclined() {
+        String userId = createUser();
+        int last = java.util.concurrent.ThreadLocalRandom.current().nextInt(100, 150);
+        given().contentType("application/json")
+                .body("{ \"name\": \"psk-default\", \"assignedIp\": \"10.8.0." + last + "\" }")
+                .when().post("/api/v1/users/" + userId + "/peers")
+                .then().statusCode(201)
+                .body("peer.hasPresharedKey", equalTo(true))
+                .body("presharedKey", notNullValue());
+        given().contentType("application/json")
+                .body("{ \"name\": \"psk-declined\", \"assignedIp\": \"10.8.0." + (last + 100) + "\", \"generatePresharedKey\": false }")
+                .when().post("/api/v1/users/" + userId + "/peers")
+                .then().statusCode(201)
+                .body("peer.hasPresharedKey", equalTo(false));
+    }
+
     @Test
     void rotateKey_unknownPeerReturns404() {
         given().contentType("application/json").when().post("/api/v1/peers/does-not-exist/rotate-key")

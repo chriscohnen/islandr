@@ -136,6 +136,21 @@ public class RealNftablesAdapter implements NftablesAdapter {
         }
     }
 
+    @Override
+    public java.util.Optional<String> listRuleset() {
+        try {
+            ProcessResult r = run(List.of("nft", "-j", "list", "ruleset"));
+            if (r.exitCode != 0) {
+                LOG.debugf("nft -j list ruleset not allowed or failed: %s", r.stderr);
+                return java.util.Optional.empty();
+            }
+            return java.util.Optional.of(r.stdout);
+        } catch (IOException | InterruptedException ex) {
+            if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+            return java.util.Optional.empty();
+        }
+    }
+
     Path stagingFile() {
         return dataDir.resolve(STAGING_FILE);
     }

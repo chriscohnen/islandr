@@ -34,6 +34,11 @@ class DryRunNftablesAdapter implements NftablesAdapter {
         delegate.apply(rulesetText);
     }
 
+    @Override
+    public java.util.Optional<String> listRuleset() {
+        return delegate.listRuleset();
+    }
+
     /**
      * With firewall writes paused, Islandr applies nothing — so removing the
      * boot table would open the hub on the strength of a setting whose whole

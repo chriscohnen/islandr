@@ -599,6 +599,41 @@ public class DnsQueryHandler {
      *  {@link #resolveForAdminPreview} — everything both methods need up to
      *  (but not including) the ACL decision, which is where they diverge. */
     private ZoneLookup lookupZone(Settings s, String queriedName) {
+        ZoneLookup exact = lookupZoneExact(s, queriedName);
+        if (exact.status() != ZoneStatus.NO_MATCH) return exact;
+        ZoneLookup wildcard = lookupWildcard(s, queriedName);
+        return wildcard != null ? wildcard : exact;
+    }
+
+    /** {@code <label>.<name>} for a resource with {@code dnsWildcard}: one label below its
+     *  main name or an alias, flat ({@code <label>.<name>.<zone>}) or under its site
+     *  ({@code <label>.<name>.<site>.<zone>}). Only asked after the exact lookup found
+     *  nothing, so an exact name always wins. Null when nothing matches. */
+    private ZoneLookup lookupWildcard(Settings s, String queriedName) {
+        String zone = normalizeZone(s.dnsResolverZone);
+        String name = normalizeName(queriedName);
+        if (!name.endsWith("." + zone)) return null;
+        String[] labels = name.substring(0, name.length() - zone.length() - 1).split("\\.");
+        if (labels.length == 2) {
+            String base = labels[1];
+            Resource flat = Resource.<Resource>find(
+                    "dnsFlat = true and dnsWildcard = true and (lower(dnsName) = ?1 or ?1 member of dnsAliases)", base).firstResult();
+            if (flat == null) return null;
+            return new ZoneLookup(ZoneStatus.FOUND, Site.findById(flat.siteId), flat, labels[0] + "." + base);
+        }
+        if (labels.length == 3) {
+            Site site = findSiteBySlug(labels[2]);
+            if (site == null) return null;
+            Resource resource = Resource.<Resource>find(
+                    "siteId = ?1 and dnsFlat = false and dnsWildcard = true and (lower(dnsName) = ?2 or ?2 member of dnsAliases)",
+                    site.id, labels[1]).firstResult();
+            if (resource == null) return null;
+            return new ZoneLookup(ZoneStatus.FOUND, site, resource, labels[0] + "." + labels[1]);
+        }
+        return null;
+    }
+
+    private ZoneLookup lookupZoneExact(Settings s, String queriedName) {
         if (!s.dnsResolverEnabled) return new ZoneLookup(ZoneStatus.NOT_MANAGED, null, null);
 
         String zone = normalizeZone(s.dnsResolverZone);
@@ -715,7 +750,7 @@ public class DnsQueryHandler {
      *  per install (ADR-0023). */
     @Transactional
     public long resolvableCount() {
-        return Resource.<Resource>list("dnsName is not null").stream().mapToLong(r -> 1 + r.dnsAliases.size()).sum() + Peer.count() + hubLabels(settingsSvc.get()).size();
+        return Resource.<Resource>list("dnsName is not null").stream().mapToLong(r -> (1 + r.dnsAliases.size()) * (r.dnsWildcard ? 2 : 1)).sum() + Peer.count() + hubLabels(settingsSvc.get()).size();
     }
 
     /** One entry in {@link #resolvableNames()} — the FQDN plus which of the
@@ -755,14 +790,18 @@ public class DnsQueryHandler {
             Site site = r.dnsFlat ? null : Site.<Site>findById(r.siteId);
             if (!r.dnsFlat && site == null) continue; // orphaned row, shouldn't happen — skip rather than throw
             fqdns.add(new ResolvableName(canonicalFqdn(r, site, zone), ResolvableNameKind.RESOURCE));
+            if (r.dnsWildcard) fqdns.add(new ResolvableName("*." + canonicalFqdn(r, site, zone), ResolvableNameKind.RESOURCE));
             for (String alias : r.dnsAliases) {
                 fqdns.add(new ResolvableName(canonicalFqdn(r, site, zone, alias), ResolvableNameKind.RESOURCE));
+                if (r.dnsWildcard) fqdns.add(new ResolvableName("*." + canonicalFqdn(r, site, zone, alias), ResolvableNameKind.RESOURCE));
             }
         }
         for (Peer p : Peer.<Peer>listAll()) {
             fqdns.add(new ResolvableName(peerDnsLabel(p) + "." + zone, ResolvableNameKind.PEER));
         }
-        fqdns.sort(Comparator.comparing(ResolvableName::fqdn));
+        // A wildcard sorts right after the name it belongs to, not at the top of the list.
+        fqdns.sort(Comparator.comparing((ResolvableName n) ->
+                n.fqdn().startsWith("*.") ? n.fqdn().substring(2) + "\u0001" : n.fqdn()));
         return fqdns;
     }
 

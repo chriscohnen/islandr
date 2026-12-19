@@ -27,6 +27,14 @@ public class MockNftablesAdapter implements NftablesAdapter {
     public volatile BootTableHandover bootTableResult = BootTableHandover.UNSUPPORTED;
     public volatile int bootTableRemovalCount;
 
+    /** What {@link #listRuleset()} returns; null = not readable. */
+    public volatile String rulesetJson;
+
+    @Override
+    public java.util.Optional<String> listRuleset() {
+        return java.util.Optional.ofNullable(rulesetJson);
+    }
+
     @Override
     public ValidationResult validate(String rulesetText) {
         if (forceUnavailable) throw new ProxyUnavailableException("mock: proxy unavailable");
@@ -55,6 +63,7 @@ public class MockNftablesAdapter implements NftablesAdapter {
     @Override
     public void resetForTests() {
         lastApplied = null;
+        rulesetJson = null;
         applyCount = 0;
         forceFailure = null;
         forceUnavailable = false;

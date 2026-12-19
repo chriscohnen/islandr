@@ -28,12 +28,28 @@ public class ConfigService {
     @Inject
     ConfigTables configTables;
 
+    @Inject de.chriscohnen.islandr.wg.WgAdapter wg;
+    @Inject de.chriscohnen.islandr.peer.PeerService peers;
+    @Inject de.chriscohnen.islandr.peer.PendingPeerRemovals pendingRemovals;
+    @Inject de.chriscohnen.islandr.firewall.RulesetService rulesets;
+    @Inject de.chriscohnen.islandr.proxy.EnforcementStatus enforcement;
+
+    @org.eclipse.microprofile.config.inject.ConfigProperty(name = "islandr.wg.interface")
+    String wgInterface;
+
+    private static final org.jboss.logging.Logger LOG = org.jboss.logging.Logger.getLogger(ConfigService.class);
+
     /** Stamped into the export purely so a support question can name the writer. */
     @org.eclipse.microprofile.config.inject.ConfigProperty(
             name = "quarkus.application.version", defaultValue = "dev")
     String appVersion;
 
     public ConfigExportDto.Export export(boolean includePrivateKeys) {
+        return export(includePrivateKeys, includePrivateKeys);
+    }
+
+    /** @param includePresharedKeys kept apart from the rest: without them every device's configuration stops working after a restore */
+    public ConfigExportDto.Export export(boolean includePrivateKeys, boolean includePresharedKeys) {
         Settings s = Settings.findById(Settings.SINGLETON_ID);
 
         var settings = new ConfigExportDto.SettingsSnapshot(
@@ -51,7 +67,7 @@ public class ConfigService {
 
         List<ConfigExportDto.OidcProviderSnapshot> providers = OidcProvider.<OidcProvider>listAll()
                 .stream().map(p -> new ConfigExportDto.OidcProviderSnapshot(
-                        p.providerKey, p.enabled, p.clientId, p.clientSecret,
+                        p.providerKey, p.enabled, p.clientId, includePrivateKeys ? p.clientSecret : null,
                         p.tenantId, p.allowedDomains))
                 .toList();
 
@@ -68,11 +84,12 @@ public class ConfigService {
                         p.id, p.preset, p.displayName, p.issuerUrl,
                         p.authorizeEndpoint, p.tokenEndpoint, p.jwksUri, p.userinfoEndpoint,
                         p.discoveredIssuer, p.discoveredAt,
-                        p.clientId, p.clientSecret, p.scopes, p.allowedDomains,
+                        p.clientId, includePrivateKeys ? p.clientSecret : null, p.scopes, p.allowedDomains,
                         p.enabled, p.createdAt, p.updatedAt, p.updatedBy))
                 .toList();
 
-        List<ConfigExportDto.ApiKeySnapshot> apiKeys = ApiKey.<ApiKey>listAll()
+        List<ConfigExportDto.ApiKeySnapshot> apiKeys = !includePrivateKeys ? List.<ConfigExportDto.ApiKeySnapshot>of()
+                : ApiKey.<ApiKey>listAll()
                 .stream().map(k -> new ConfigExportDto.ApiKeySnapshot(
                         k.id, k.label, k.keyHash, k.keyPrefix,
                         k.createdAt, k.createdBy, k.lastUsedAt, k.revokedAt))
@@ -95,7 +112,7 @@ public class ConfigService {
                 .stream().map(p -> new ConfigExportDto.PeerSnapshot(
                         p.id, p.userId, p.name, p.publicKey, p.assignedIp, p.enabled,
                         includePrivateKeys ? p.privateKeyPem : null,
-                        p.type, p.siteAllowedCidrs, p.deviceType, p.presharedKey, p.createdAt,
+                        p.type, p.siteAllowedCidrs, p.deviceType, includePresharedKeys ? p.presharedKey : null, p.createdAt,
                         p.lat, p.lng, p.locationLabel, p.validUntil, p.enabledSource, p.deletionRequestedAt))
                 .toList();
 
@@ -203,7 +220,7 @@ public class ConfigService {
                 grants, grantPortLinks, typeGrants, userGrants, userGrantPortLinks,
                 siteGrants, siteGrantPortLinks, peerSchedules,
                 customProviders, apiKeys, networkGrants,
-                configTables.dump(includePrivateKeys));
+                configTables.dump(includePrivateKeys, includePresharedKeys));
     }
 
     /**
@@ -233,8 +250,60 @@ public class ConfigService {
         return version;
     }
 
+    /**
+     * Replaces the configuration with an export or backup and then makes the hub match it.
+     *
+     * <p>Writing the tables is only half of a restore. The kernel keeps what it had: a device that
+     * is not in the file (or is disabled in it) would stay on the interface, and the firewall would
+     * keep describing the old state until some unrelated change recomputed it. So after the rows
+     * are in, the devices this install knew before and the file no longer enables are taken off
+     * the interface, the file's enabled devices are pushed, and the ruleset is rebuilt.
+     *
+     * <p>Only devices that were in the database before are removed. A peer someone added to the
+     * interface by hand was never Islandr's and is left alone (ADR-0030).
+     */
     @Transactional
     public ConfigExportDto.ImportResult importConfig(ConfigExportDto.Export p) {
+        requireSupportedVersion(p.version());
+        java.util.Set<String> before = new java.util.HashSet<>();
+        for (Peer peer : Peer.<Peer>listAll()) before.add(peer.publicKey);
+
+        ConfigExportDto.ImportResult result = importRows(p);
+
+        applyAfterImport(before);
+        return result;
+    }
+
+    private void applyAfterImport(java.util.Set<String> publicKeysBefore) {
+        java.util.Set<String> enabledNow = new java.util.HashSet<>();
+        for (Peer peer : Peer.<Peer>list(Peer.ON_THIS_HUB, true)) enabledNow.add(peer.publicKey);
+        boolean unavailable = false;
+        for (String key : publicKeysBefore) {
+            if (enabledNow.contains(key)) continue;
+            try {
+                wg.removePeer(wgInterface, key);
+            } catch (de.chriscohnen.islandr.proxy.ProxyUnavailableException e) {
+                unavailable = true;
+                LOG.warnf("import: enforcement unavailable while removing a device from '%s': %s",
+                        wgInterface, e.getMessage());
+                pendingRemovals.record(key);
+            } catch (RuntimeException e) {
+                LOG.warnf("import: a removed device could not be taken off '%s': %s", wgInterface, e.getMessage());
+                pendingRemovals.record(key);
+            }
+        }
+        if (unavailable) {
+            enforcement.markUnavailable("a restore could not take removed devices off the interface");
+        }
+        try {
+            peers.repushEnabledPeers();
+        } catch (RuntimeException e) {
+            LOG.warnf("import: the restored devices could not be pushed to '%s': %s", wgInterface, e.getMessage());
+        }
+        rulesets.recomputeFromHook();
+    }
+
+    private ConfigExportDto.ImportResult importRows(ConfigExportDto.Export p) {
         // Checked before anything is deleted: a refused import must leave the
         // existing configuration untouched, not half-torn-down.
         requireSupportedVersion(p.version());

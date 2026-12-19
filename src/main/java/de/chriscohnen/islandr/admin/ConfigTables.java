@@ -49,6 +49,7 @@ public class ConfigTables {
             "peer_daily_activity",      // history
             "resource_reservations",    // transient session state: nobody holds anything after a rebuild
             "firewall_state",           // what this host last applied
+            "pending_peer_removals",    // keys this host still owes a removal for
             "backup_config");           // the bucket the admin just typed in to restore
 
     /** Runtime readings of this host's WireGuard interface, stale the moment they are restored. */
@@ -77,6 +78,23 @@ public class ConfigTables {
             "auth_method", "cert_pem", "cert_key_pem", "cert_not_after",
             "next_cert_pem", "next_cert_key_pem", "next_cert_not_after");
 
+    /**
+     * Credentials that stay out of a dump made without secrets, whatever their table. The nullable
+     * ones are left out column by column; a restore reads their absence as "none set".
+     */
+    static final Map<String, Set<String>> SECRET_COLUMNS = Map.of(
+            "peers", Set.of("private_key_pem"),
+            "users", Set.of("password_hash"),
+            "oidc_providers", Set.of("client_secret"),
+            "oidc_custom_providers", Set.of("client_secret"));
+
+    /**
+     * Tables that are nothing but credentials, or whose rows cannot exist without one (a webhook
+     * without its signing secret, an API key without its hash). A dump without secrets leaves them
+     * out whole; a restore leaves a table the file does not mention as it is.
+     */
+    static final Set<String> SECRET_TABLES = Set.of("api_keys", "api_key_scopes", "webhooks", "webauthn_credentials");
+
     private static final String SETTINGS = "settings";
     private static final String BLOB_KEY = "b64";
 
@@ -84,16 +102,30 @@ public class ConfigTables {
 
     /** Every table the export carries, in a stable order. */
     List<String> tables(Connection c) throws SQLException {
+        return tables(c, true);
+    }
+
+    private List<String> tables(Connection c, boolean includeSecrets) throws SQLException {
         List<String> out = new ArrayList<>();
         try (Statement st = c.createStatement();
              ResultSet rs = st.executeQuery(
                      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")) {
             while (rs.next()) {
                 String name = rs.getString(1);
-                if (!EXCLUDED_TABLES.contains(name)) out.add(name);
+                if (!EXCLUDED_TABLES.contains(name) && (includeSecrets || !SECRET_TABLES.contains(name))) out.add(name);
             }
         }
         return out;
+    }
+
+    /**
+     * Pre-shared keys have a switch of their own. The hub and the device must hold the same one, so a
+     * restore without them leaves every device with a configuration the hub no longer answers; unlike
+     * a private key, a pre-shared key is something a backup is expected to carry.
+     */
+    private boolean excludedColumn(String table, String column, boolean includePrivateKeys, boolean includePresharedKeys) {
+        if ("peers".equals(table) && "preshared_key".equals(column) && !includePresharedKeys) return true;
+        return excludedColumn(table, column, includePrivateKeys);
     }
 
     private boolean excludedColumn(String table, String column, boolean includePrivateKeys) {
@@ -101,17 +133,21 @@ public class ConfigTables {
                 || column.startsWith("pending_"))) {
             return true;
         }
-        if ("peers".equals(table) && "private_key_pem".equals(column) && !includePrivateKeys) return true;
+        if (!includePrivateKeys && SECRET_COLUMNS.getOrDefault(table, Set.of()).contains(column)) return true;
         if ("oidc_providers".equals(table) && ENTRA_CERTIFICATE_COLUMNS.contains(column) && !includePrivateKeys) return true;
         return EXCLUDED_COLUMNS.getOrDefault(table, Set.of()).contains(column);
     }
 
-    @Transactional
     public Map<String, List<Map<String, Object>>> dump(boolean includePrivateKeys) {
+        return dump(includePrivateKeys, includePrivateKeys);
+    }
+
+    @Transactional
+    public Map<String, List<Map<String, Object>>> dump(boolean includePrivateKeys, boolean includePresharedKeys) {
         em.flush();
         Map<String, List<Map<String, Object>>> out = new LinkedHashMap<>();
         em.unwrap(Session.class).doWork(c -> {
-            for (String table : tables(c)) {
+            for (String table : tables(c, includePrivateKeys)) {
                 List<Map<String, Object>> rows = new ArrayList<>();
                 try (Statement st = c.createStatement();
                      ResultSet rs = st.executeQuery("SELECT * FROM \"" + table + "\"")) {
@@ -120,7 +156,7 @@ public class ConfigTables {
                         Map<String, Object> row = new LinkedHashMap<>();
                         for (int i = 1; i <= md.getColumnCount(); i++) {
                             String col = md.getColumnName(i);
-                            if (excludedColumn(table, col, includePrivateKeys)) continue;
+                            if (excludedColumn(table, col, includePrivateKeys, includePresharedKeys)) continue;
                             Object v = rs.getObject(i);
                             if (v instanceof byte[] bytes) {
                                 v = Map.of(BLOB_KEY, Base64.getEncoder().encodeToString(bytes));
@@ -170,8 +206,63 @@ public class ConfigTables {
                 }
                 for (Map<String, Object> row : tables.get(table)) insert(c, table, row, known);
             }
+            requireFirewallSafe(c, present);
         });
         em.clear();
+    }
+
+    /** Columns whose value is written into the firewall ruleset as it stands, and what each must be. */
+    private enum Shape { IP, CIDR, CIDR_LIST, TRANSPORT }
+
+    private record Checked(String table, String column, Shape shape) {}
+
+    private static final List<Checked> FIREWALL_TEXT = List.of(
+            new Checked("resources", "ip", Shape.IP),
+            new Checked("resources", "ip6", Shape.IP),
+            new Checked("peers", "assigned_ip", Shape.IP),
+            new Checked("peers", "assigned_ip6", Shape.IP),
+            new Checked("peers", "site_allowed_cidrs", Shape.CIDR_LIST),
+            new Checked("sites", "cidr", Shape.CIDR),
+            new Checked("site_extra_cidrs", "cidr", Shape.CIDR),
+            new Checked("resource_ports", "transport", Shape.TRANSPORT));
+
+    /**
+     * An import writes tables as they are, past the validators the API runs, and the rule builder
+     * puts addresses and protocol words into nftables text that is applied as root. A file that
+     * carries anything but an IP literal, a CIDR or tcp/udp/both there is refused whole: the
+     * exception rolls the import back, and the message names the place, never the value.
+     */
+    private static void requireFirewallSafe(Connection c, List<String> present) throws SQLException {
+        for (Checked check : FIREWALL_TEXT) {
+            if (!present.contains(check.table())) continue;
+            try (Statement st = c.createStatement();
+                 ResultSet rs = st.executeQuery("SELECT \"" + check.column() + "\" FROM \"" + check.table() + "\"")) {
+                while (rs.next()) {
+                    String v = rs.getString(1);
+                    if (v == null || v.isEmpty() && check.shape() != Shape.TRANSPORT) continue;
+                    if (!valid(check.shape(), v)) {
+                        throw new jakarta.ws.rs.BadRequestException("the file has a value in " + check.table() + "."
+                                + check.column() + " that is not allowed there (expected "
+                                + switch (check.shape()) {
+                                    case IP -> "an IP address";
+                                    case CIDR -> "a CIDR such as 10.0.0.0/24";
+                                    case CIDR_LIST -> "a comma-separated list of CIDRs";
+                                    case TRANSPORT -> "tcp, udp or both";
+                                } + "); nothing was imported");
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean valid(Shape shape, String v) {
+        return switch (shape) {
+            case IP -> de.chriscohnen.islandr.validation.IpLiteral.isIp(v);
+            case CIDR -> de.chriscohnen.islandr.validation.IpLiteral.isCidr(v);
+            case CIDR_LIST -> java.util.Arrays.stream(v.split(",")).map(String::trim)
+                    .allMatch(de.chriscohnen.islandr.validation.IpLiteral::isCidr);
+            case TRANSPORT -> v.equals("tcp") || v.equals("udp") || v.equals("both");
+        };
     }
 
     private static Set<String> columns(Connection c, String table) throws SQLException {

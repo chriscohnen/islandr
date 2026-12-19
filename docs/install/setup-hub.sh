@@ -324,6 +324,9 @@ cat > /etc/sudoers.d/islandr <<SUDOERS
 islandr ALL=(root) NOPASSWD: $NFT_BIN -c -f $NFT_STAGED
 islandr ALL=(root) NOPASSWD: $NFT_BIN -f $NFT_STAGED
 islandr ALL=(root) NOPASSWD: $NFT_BIN delete table inet islandr
+# Read-only: lets Islandr see other firewalls (ufw, Docker) whose forward chain
+# can still drop what it accepts. Without this line the check is skipped.
+islandr ALL=(root) NOPASSWD: $NFT_BIN -j list ruleset
 # Hands over from the fail-closed boot ruleset to islandr's own (ADR-0031).
 # islandr never creates this table, it only removes it once its own is live.
 islandr ALL=(root) NOPASSWD: $NFT_BIN list table inet islandr-boot

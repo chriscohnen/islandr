@@ -2453,7 +2453,8 @@ td.heatmap-cell.heatmap-down { background: var(--danger-bg); border: 1px solid v
 }
 
 .myaccess-port-vnc {
-  --vnc-accent: #7C6AF7;
+  /* A token, not a hex: the brief has no purple accent, and a fixed colour has no dark variant. */
+  --vnc-accent: var(--info-fg);
   cursor: pointer;
   background: color-mix(in srgb, var(--vnc-accent) 10%, transparent);
   border-color: color-mix(in srgb, var(--vnc-accent) 25%, transparent);

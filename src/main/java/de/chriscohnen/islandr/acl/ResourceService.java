@@ -65,6 +65,7 @@ public class ResourceService {
         Resource r = Resource.createNew(siteId, req.name().strip(), ip, req.description(), req.type());
         r.dnsName = dnsName;
         r.dnsFlat = dnsName != null && req.dnsFlat();
+        r.dnsWildcard = dnsName != null && req.dnsWildcard();
         r.dnsAliases = aliases;
         r.ip6 = normalizeIp6(req.ip6());
         r.mac = normalizeMac(req.mac());
@@ -98,6 +99,7 @@ public class ResourceService {
         }
         r.dnsName = dnsName;
         r.dnsFlat = dnsFlat;
+        r.dnsWildcard = dnsName != null && req.dnsWildcard();
         // update in place: Hibernate tracks the managed collection
         r.ip6 = normalizeIp6(req.ip6());
         r.dnsAliases.clear();

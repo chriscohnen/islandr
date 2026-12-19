@@ -82,6 +82,25 @@ export default defineComponent({
       <div>{{ t('firewall.dry_run_banner') }} <router-link :to="{ path: '/settings', query: { tab: 'access' } }" style="color:inherit;text-decoration:underline">{{ t('firewall.dry_run_link') }}</router-link></div>
     </div>
     <div v-if="resyncInfo" class="callout callout-info"><div>{{ resyncInfo }}</div></div>
+    <div v-if="data && data.foreignForward && data.foreignForward.chains.length" class="callout callout-warning" style="margin-bottom: var(--space-4)">
+      <div>
+        <strong>{{ t('firewall.foreign_title') }}</strong>
+        <div style="margin-top: var(--space-2)">{{ t('firewall.foreign_body') }}</div>
+        <ul style="margin: var(--space-2) 0 0 var(--space-4)">
+          <li v-for="c in data.foreignForward.chains" :key="c.family + c.table + c.name">
+            <span style="font-family: var(--font-mono)">{{ c.family }} {{ c.table }} {{ c.name }}</span>
+            ({{ t('firewall.foreign_kind_' + c.kind) }})
+          </li>
+        </ul>
+        <div v-if="data.foreignForward.ufwHints.length" style="margin-top: var(--space-2)">
+          {{ t('firewall.foreign_ufw_hint') }}
+          <div v-for="h in data.foreignForward.ufwHints" :key="h" style="font-family: var(--font-mono); font-size: var(--text-xs)">{{ h }}</div>
+        </div>
+      </div>
+    </div>
+    <div v-else-if="data && data.foreignForward && !data.foreignForward.checked && data.status === 'ok'" class="callout callout-info" style="margin-bottom: var(--space-4)">
+      <div>{{ t('firewall.foreign_unchecked') }}</div>
+    </div>
 
     <div v-if="loading && !data" class="muted">{{ t('common.loading') }}</div>
 
