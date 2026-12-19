@@ -8,7 +8,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Shells out to the {@code nft} CLI. Two operations:
@@ -189,7 +192,7 @@ public class RealNftablesAdapter implements NftablesAdapter {
                 + "\"sudo-rs on Ubuntu 26.04\".";
     }
 
-    private record ProcessResult(int exitCode, String stdout, String stderr) {}
+    record ProcessResult(int exitCode, String stdout, String stderr) {}
 
     private ProcessResult run(List<String> argv) throws IOException, InterruptedException {
         List<String> effective;
@@ -200,14 +203,41 @@ public class RealNftablesAdapter implements NftablesAdapter {
         } else {
             effective = argv;
         }
-        Process p = new ProcessBuilder(effective).redirectErrorStream(false).start();
+        return execute(effective);
+    }
+
+    /**
+     * Runs a command and collects both streams. They are drained while the
+     * process runs: reading only after it exited deadlocks as soon as it writes
+     * more than a pipe buffer (64 KiB), which `nft -j list ruleset` does on a
+     * host with Docker or ufw rules.
+     */
+    static ProcessResult execute(List<String> argv) throws IOException, InterruptedException {
+        Process p = new ProcessBuilder(argv).redirectErrorStream(false).start();
+        CompletableFuture<String> out = drain(p.getInputStream());
+        CompletableFuture<String> err = drain(p.getErrorStream());
         boolean finished = p.waitFor(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         if (!finished) {
             p.destroyForcibly();
             throw new IOException("nft did not finish within " + PROCESS_TIMEOUT_SECONDS + "s");
         }
-        String stdout = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        String stderr = new String(p.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
-        return new ProcessResult(p.exitValue(), stdout, stderr);
+        try {
+            return new ProcessResult(p.exitValue(), out.get(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS),
+                    err.get(PROCESS_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+        } catch (ExecutionException | TimeoutException e) {
+            throw new IOException("could not read nft output: " + e.getMessage(), e);
+        }
+    }
+
+    private static CompletableFuture<String> drain(java.io.InputStream in) {
+        CompletableFuture<String> f = new CompletableFuture<>();
+        Thread.ofVirtual().start(() -> {
+            try {
+                f.complete(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                f.completeExceptionally(e);
+            }
+        });
+        return f;
     }
 }

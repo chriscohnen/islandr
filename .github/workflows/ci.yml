@@ -808,7 +808,7 @@ jobs:
           EG_IP=$(curl -s $CJ "$BASE/api/v1/peers/next-ip" | jq -r .assignedIp)
           curl -s $CJ -X POST "$BASE/api/v1/users/$EG_USER/peers" \
             -H 'content-type: application/json' \
-            -d "{\"name\":\"e2e-egress-peer\",\"assignedIp\":\"$EG_IP\",\"assignedIpv6\":\"\",\"publicKey\":\"$EG_PUB\",\"privateKey\":\"\",\"type\":\"client\"}" > /dev/null
+            -d "{\"name\":\"e2e-egress-peer\",\"assignedIp\":\"$EG_IP\",\"assignedIpv6\":\"\",\"publicKey\":\"$EG_PUB\",\"privateKey\":\"\",\"type\":\"client\",\"generatePresharedKey\":false}" > /dev/null
 
           # The client: its own netns, reaching the hub's wg0 over a veth.
           sudo ip netns add client

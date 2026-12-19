@@ -268,6 +268,14 @@ echo "islandr ALL=(root) NOPASSWD: $(command -v nft) -j list ruleset" | sudo tee
 sudo visudo -c
 ```
 
+Use this one-liner, not the `cat > /etc/sudoers.d/islandr <<SUDOERS` block from
+`setup-hub.sh`. That block relies on variables the script sets (`$NFT_BIN`,
+`$WG_BIN`, `$NFT_STAGED`); pasted into a shell they expand to nothing and
+overwrite the file with rules that name no command, so Islandr can no longer
+reload the firewall. If that happened, rewrite the file with the absolute paths
+(`command -v nft`, `command -v wg`) and run `sudo visudo -cf /etc/sudoers.d/islandr`
+until it says `parsed OK`.
+
 A partner behind a content delivery network is a poor fit for fixed ranges: its
 addresses change, and a browser may resolve the name to an address you did not
 enter, which then bypasses the tunnel. Enter the exact addresses the partner
