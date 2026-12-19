@@ -11,7 +11,7 @@ When an ADR's status is "Accepted (inferred)", the rationale was reconstructed a
 | [0001](0001-quarkus-backend.md) | Quarkus as the backend framework | Accepted | 2026-05-30 |
 | [0002](0002-vue-without-npm.md) | Vue 3 frontend without the npm toolchain | Accepted (with caveats) | 2026-05-30 |
 | [0003](0003-nftables-replaces-ufw.md) | nftables replaces ufw on the hub VM | Accepted | 2026-05-30 |
-| [0004](0004-sqlite-dev-postgres-prod.md) | SQLite for dev, PostgreSQL for prod | Accepted | 2026-05-30 |
+| [0004](0004-sqlite-dev-postgres-prod.md) | SQLite for dev, PostgreSQL for prod | Superseded by 0035 | 2026-05-30 |
 | [0005](0005-hub-only-firewall.md) | Firewall enforcement stays on the hub VM; no UCG API access from the hub | Accepted | 2026-05-30 |
 | [0006](0006-resource-level-acl.md) | Resource-level ACL with NIST RBAC0 | Accepted | 2026-05-30 |
 | [0007](0007-private-key-retention.md) | Private-key retention policy (instance-wide, two modes in v1) | Accepted | 2026-05-30 |
@@ -42,6 +42,7 @@ When an ADR's status is "Accepted (inferred)", the rationale was reconstructed a
 | [0032](0032-quarkus-lts-line.md) | Islandr sits on the Quarkus LTS line, identified by its four-segment backports | Accepted | 2026-09-19 |
 | [0033](0033-what-1-0-promises.md) | What the 1 before the dot covers, and what it does not | Accepted | 2026-09-19 |
 | [0034](0034-preshared-key-files-under-etc-wireguard.md) | Preshared-key files are written under /etc/wireguard | Accepted | 2026-10-23 |
+| [0035](0035-sqlite-is-the-only-database.md) | SQLite is the only supported database | Accepted | 2026-12-19 |
 
 ## Status legend
 

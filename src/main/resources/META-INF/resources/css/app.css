@@ -1956,6 +1956,13 @@ td.heatmap-cell.heatmap-down { background: var(--danger-bg); border: 1px solid v
   flex-wrap: wrap;
 }
 
+.res-port-urls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
 .res-port-chips {
   display: flex;
   flex-wrap: wrap;

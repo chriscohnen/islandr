@@ -160,7 +160,11 @@ public class RuleBuilder {
         }
 
         Map<String, List<UserResourceGrant>> grantsByUser = new HashMap<>();
+        Instant grantsNow = Instant.now();
         for (UserResourceGrant g : UserResourceGrant.<UserResourceGrant>listAll()) {
+            // The 60-second expiry job removes a due grant; a render in between (or after a
+            // failed tick) must not hand the access out again (rev-check-grant-validuntil).
+            if (g.validUntil != null && !g.validUntil.isAfter(grantsNow)) continue;
             grantsByUser.computeIfAbsent(g.userId, k -> new ArrayList<>()).add(g);
         }
         Map<String, Set<String>> portsByUserGrant = new HashMap<>();
@@ -225,7 +229,7 @@ public class RuleBuilder {
                     emitRulesForGrant(peer.name, userName.getOrDefault(peer.userId, "?"), peerIps,
                             g.resourceId, g.allPorts, grantedPortIds,
                             escape(role.name), resourceById, portsByResource, portAccepts, icmpPairs,
-                            gatedPortIds, liveReservationKeys, peer.userId, externalSiteIds);
+                            gatedPortIds, liveReservationKeys, peer.userId, externalSiteIds, rulesByKey, peer.name);
                 }
             }
 
@@ -238,7 +242,7 @@ public class RuleBuilder {
                 emitRulesForGrant(peer.name, userName.getOrDefault(peer.userId, "?"), peerIps,
                         g.resourceId, g.allPorts, grantedPortIds,
                         "(direct)", resourceById, portsByResource, portAccepts, icmpPairs,
-                        gatedPortIds, liveReservationKeys, peer.userId, externalSiteIds);
+                        gatedPortIds, liveReservationKeys, peer.userId, externalSiteIds, rulesByKey, peer.name);
             }
         }
 
@@ -272,7 +276,7 @@ public class RuleBuilder {
                     // routing a whole subnet in would defeat the capacity limit.
                     emitRulesForGrant(site.name, "(site)", siteCidrs, g.resourceId, g.allPorts, grantedPortIds,
                             "(site-direct)", resourceById, portsByResource, portAccepts, icmpPairs,
-                            gatedPortIds, liveReservationKeys, null, externalSiteIds);
+                            gatedPortIds, liveReservationKeys, null, externalSiteIds, rulesByKey, site.name);
                 }
             }
         }
@@ -320,7 +324,8 @@ public class RuleBuilder {
                     for (Resource res : resourceById.values()) {
                         if (!site.id.equals(res.siteId)) continue;
                         for (ResourcePort rp : portsByResource.getOrDefault(res.id, List.of())) {
-                            if (!reservationBlocksPort(gatedPortIds, liveReservationKeys, peer.userId, rp.id)) continue;
+                            if (!"web-only".equals(rp.rdpAccessMode)
+                                    && !reservationBlocksPort(gatedPortIds, liveReservationKeys, peer.userId, rp.id)) continue;
                             for (String peerIp : peerIpsOf(peer)) {
                                 if (isV6(peerIp) != isV6(res.ip)) continue;
                                 String family = isV6(peerIp) ? "ip6" : "ip";
@@ -536,7 +541,7 @@ public class RuleBuilder {
             Map<String, Resource> resourceById, Map<String, List<ResourcePort>> portsByResource,
             Map<String, PortAccept> portAccepts, Set<String> icmpPairs,
             Set<String> gatedPortIds, Set<String> liveReservationKeys, String subjectUserId,
-            Set<String> externalSiteIds) {
+            Set<String> externalSiteIds, Map<String, String> rulesByKey, String subjectName) {
         Resource res = resourceById.get(resourceId);
         if (res == null) return;
         List<ResourcePort> resPorts = portsByResource.getOrDefault(res.id, List.of());
@@ -554,8 +559,22 @@ public class RuleBuilder {
         // has no open port for.
         if (grantedPorts.isEmpty()) return;
 
+        // A wider row ("all ports", a range) would open a port that is protected on this
+        // resource — held back by a reservation, or web-only RDP. The protection filters rows,
+        // not numbers, so each such port gets a narrow drop ahead of the accepts (nftables takes
+        // the first match). Never for a port that is simply not granted: only for a covered one.
+        List<ResourcePort> protectedRows = resPorts.stream()
+                .filter(rp -> "web-only".equals(rp.rdpAccessMode)
+                        || reservationBlocksPort(gatedPortIds, liveReservationKeys, subjectUserId, rp.id))
+                .toList();
+        List<ResourcePort> wideRows = grantedPorts.stream()
+                .filter(rp -> rp.port == 0 || rp.portEnd != null)
+                .filter(rp -> !"web-only".equals(rp.rdpAccessMode))
+                .toList();
+
         for (String peerIp : subjectIps) {
             if (isV6(peerIp) != isV6(res.ip)) continue;
+            emitOverlapDrops(peerIp, res, protectedRows, wideRows, rulesByKey, subjectName);
 
             String family   = isV6(peerIp) ? "ip6" : "ip";
             String peerName = escape(subjectLabel);
@@ -573,6 +592,38 @@ public class RuleBuilder {
                     pa.add(rp);
                 }
                 icmpPairs.add(peerIp + "|" + res.ip + "|" + peerName + "|" + escape(res.name));
+            }
+        }
+    }
+
+    /** True when {@code wide} ("all ports" or a range) also matches a port of {@code narrow} on a shared transport. */
+    private static boolean covers(ResourcePort wide, ResourcePort narrow) {
+        if (wide.id != null && wide.id.equals(narrow.id)) return false;
+        boolean sharedTransport = expandTransport(wide).stream().anyMatch(w ->
+                expandTransport(narrow).stream().anyMatch(n -> n[0].equals(w[0])));
+        if (!sharedTransport) return false;
+        if (wide.port == 0) return true;
+        long nStart = narrow.port == 0 ? 1 : narrow.port;
+        long nEnd = narrow.port == 0 ? 65535 : (narrow.portEnd == null ? narrow.port : narrow.portEnd);
+        long wEnd = wide.portEnd == null ? wide.port : wide.portEnd;
+        return wide.port <= nEnd && nStart <= wEnd;
+    }
+
+    private void emitOverlapDrops(String peerIp, Resource res, List<ResourcePort> protectedRows,
+                                  List<ResourcePort> wideRows, Map<String, String> rulesByKey, String subjectName) {
+        String family = isV6(peerIp) ? "ip6" : "ip";
+        for (ResourcePort pr : protectedRows) {
+            if (pr.port == 0 || wideRows.stream().noneMatch(w -> covers(w, pr))) continue;
+            for (String[] td : expandTransport(pr)) {
+                String dropKey = peerIp + "|overlapdrop|" + res.ip + "|" + td[0] + "|" + pr.port + "|"
+                        + (pr.portEnd == null ? "" : pr.portEnd);
+                if (rulesByKey.containsKey(dropKey)) continue;
+                String reason = "web-only".equals(pr.rdpAccessMode) ? "web-only" : "reservation";
+                String comment = fitComment("islandr:protected-port reason=" + reason + " peer=" + escape(subjectName)
+                        + " resource=" + escape(res.name));
+                rulesByKey.put(dropKey, String.format(
+                        "    iifname \"%s\" %s saddr %s %s daddr %s %s %s drop comment \"%s\"",
+                        wgInterface, family, peerIp, family, res.ip, td[0], td[1], comment));
             }
         }
     }

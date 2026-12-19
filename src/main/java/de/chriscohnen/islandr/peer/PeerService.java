@@ -154,6 +154,18 @@ public class PeerService {
             peer.presharedKey = presharedKey;
         }
         peer.persist();
+        // The unique index on the address is the real guard; validateAssignedIp is only a
+        // friendlier early answer and races with a second request. Flush now, so a lost race
+        // fails here, before wg set — afterwards the other peer's address would be taken from it
+        // on the hub while the database stays healthy (rev-check-create-race).
+        try {
+            peer.flush();
+        } catch (jakarta.persistence.PersistenceException e) {
+            throw new WebApplicationException(
+                    Response.status(Response.Status.CONFLICT)
+                            .entity("the address is already assigned to another peer")
+                            .build());
+        }
 
         try {
             setOnHub(peer, publicKeyToStore, presharedKey);

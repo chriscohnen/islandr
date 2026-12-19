@@ -79,6 +79,10 @@ class PortalLinkNameTest {
 
     /** One granted resource "nas" (alias "files") with one port carrying the given override. */
     private Seed seed(String dnsName, String linkHost) {
+        return seed(dnsName, linkHost, false);
+    }
+
+    private Seed seed(String dnsName, String linkHost, boolean wildcard) {
         return QuarkusTransaction.requiringNew().call(() -> {
             User user = User.createNew("Link", MAIL);
             user.persist();
@@ -90,6 +94,7 @@ class PortalLinkNameTest {
             site.persist();
             Resource res = Resource.createNew(site.id, "LinkNas", "10.97.0.5", null, "nas");
             res.dnsName = dnsName;
+            res.dnsWildcard = wildcard;
             if (dnsName != null) res.dnsAliases.add("files");
             res.persist();
             ResourcePort port = ResourcePort.createNew(res.id, 443, null, "tcp", "HTTPS", null, null,
@@ -161,5 +166,38 @@ class PortalLinkNameTest {
         given().contentType("application/json").body("{\"portalLinksUseDnsName\":true}")
                 .when().put("/api/v1/settings/portal-links").then().statusCode(200)
                 .body("portalLinksUseDnsName", is(true));
+    }
+
+    /** link-host-wildcard: a label under the main name is allowed only with dnsWildcard. */
+    @Test
+    void wildcardSubdomain_isAcceptedOnlyWithTheWildcard_andOnlyUnderTheResourcesOwnName() {
+        Seed s = seed("nas", null, true);
+        String resourceId = QuarkusTransaction.requiringNew().call(() -> ResourcePort.<ResourcePort>findById(s.portId()).resourceId);
+        String body = "{\"port\":8443,\"transport\":\"tcp\",\"protocol\":\"HTTPS\",\"linkHost\":\"%s\"}";
+        for (String bad : new String[] {"auth.other", "a.b.nas", "-x.nas", "au_th.nas", ".nas"}) {
+            given().contentType("application/json").body(String.format(body, bad))
+                    .when().post("/api/v1/resources/" + resourceId + "/ports").then().statusCode(400);
+        }
+        given().contentType("application/json").body(String.format(body, "auth.nas"))
+                .when().post("/api/v1/resources/" + resourceId + "/ports").then().statusCode(200)
+                .body("linkHost", is("auth.nas"));
+        given().contentType("application/json").body(String.format(body.replace("8443", "9443"), "auth.files"))
+                .when().post("/api/v1/resources/" + resourceId + "/ports").then().statusCode(200);
+    }
+
+    @Test
+    void wildcardSubdomain_isRefusedWithoutTheWildcard() {
+        Seed s = seed("nas", null, false);
+        String resourceId = QuarkusTransaction.requiringNew().call(() -> ResourcePort.<ResourcePort>findById(s.portId()).resourceId);
+        given().contentType("application/json")
+                .body("{\"port\":8443,\"transport\":\"tcp\",\"protocol\":\"HTTPS\",\"linkHost\":\"auth.nas\"}")
+                .when().post("/api/v1/resources/" + resourceId + "/ports").then().statusCode(400);
+    }
+
+    @Test
+    void wildcardSubdomain_theHostIsTheLabelInFrontOfTheResolversName() {
+        switches(true, false);
+        portal(seed("nas", "auth.nas", true))
+                .body("resources[0].grantedPorts[0].linkHost", startsWith("auth.nas."));
     }
 }

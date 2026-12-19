@@ -4,14 +4,19 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.chriscohnen.islandr.acl.Site;
 import de.chriscohnen.islandr.acl.SiteExtraCidr;
+import de.chriscohnen.islandr.peer.IpSubnet;
+import de.chriscohnen.islandr.settings.Settings;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -85,6 +90,14 @@ public class ForeignForwardCheck {
 
         boolean ufw = false;
         boolean docker = false;
+        Map<String, List<JsonNode>> rules = new HashMap<>();
+        for (JsonNode item : items) {
+            JsonNode r = item.path("rule");
+            if (r.isMissingNode()) continue;
+            rules.computeIfAbsent(key(r.path("family").asText(), r.path("table").asText(), r.path("chain").asText()),
+                    k -> new ArrayList<>()).add(r);
+        }
+        Tunnel tunnel = tunnel();
         List<Chain> drops = new ArrayList<>();
         for (JsonNode item : items) {
             JsonNode c = item.path("chain");
@@ -94,8 +107,13 @@ public class ForeignForwardCheck {
             if (name.startsWith("DOCKER")) docker = true;
             if (!"forward".equals(c.path("hook").asText())) continue;
             if (!"drop".equals(c.path("policy").asText())) continue;
-            if ("islandr".equals(c.path("table").asText()) && "inet".equals(c.path("family").asText())) continue;
-            drops.add(new Chain(c.path("family").asText(), c.path("table").asText(), name, ""));
+            String family = c.path("family").asText();
+            String table = c.path("table").asText();
+            if ("islandr".equals(table) && "inet".equals(family)) continue;
+            // No IPv6 tunnel network: nothing of ours travels over an ip6 chain.
+            if ("ip6".equals(family) && tunnel.v6 == null) continue;
+            if (allows(family, table, name, rules, tunnel, new HashSet<>(), 0, false)) continue;
+            drops.add(new Chain(family, table, name, ""));
         }
         if (drops.isEmpty()) return Result.NONE;
 
@@ -103,6 +121,101 @@ public class ForeignForwardCheck {
         List<Chain> chains = drops.stream()
                 .map(d -> new Chain(d.family(), d.table(), d.name(), kind)).toList();
         return new Result(true, chains, ufw ? ufwHints() : List.of());
+    }
+
+    /** The tunnel networks and interfaces an allow rule has to cover; null where none is configured. */
+    private record Tunnel(IpSubnet v4, IpSubnet v6, String wg, String wan) {}
+
+    private Tunnel tunnel() {
+        Settings s = Settings.findById(Settings.SINGLETON_ID);
+        return new Tunnel(s == null ? null : subnet(s.wgSubnet), s == null ? null : subnet(s.wgSubnet6),
+                wgInterface, wan.current());
+    }
+
+    private static IpSubnet subnet(String cidr) {
+        if (cidr == null || cidr.isBlank()) return null;
+        try {
+            return IpSubnet.parse(cidr);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static String key(String family, String table, String chain) {
+        return family + "|" + table + "|" + chain;
+    }
+
+    private static final int MAX_JUMP_DEPTH = 6;
+
+    /**
+     * True when a base chain with {@code policy drop} has, itself or in a chain it jumps to,
+     * an accept rule for everything Islandr's tunnel sends out: from the WireGuard interface,
+     * to the uplink (or anywhere), from the tunnel network (or any source) — and nothing else
+     * narrows it (ports, destinations, connection state). Anything not understood counts as
+     * narrowing, so the warning stays rather than vanishing on a guess.
+     */
+    private boolean allows(String family, String table, String chain, Map<String, List<JsonNode>> rules,
+                           Tunnel t, Set<String> seen, int depth, boolean fromTunnel) {
+        String k = key(family, table, chain);
+        if (depth > MAX_JUMP_DEPTH || !seen.add(k)) return false;
+        for (JsonNode rule : rules.getOrDefault(k, List.of())) {
+            String iif = null;
+            String oif = null;
+            boolean narrowed = false;
+            boolean accept = false;
+            String jump = null;
+            for (JsonNode e : rule.path("expr")) {
+                if (e.has("accept")) {
+                    accept = true;
+                } else if (e.has("jump") || e.has("goto")) {
+                    jump = e.path(e.has("jump") ? "jump" : "goto").path("target").asText(null);
+                } else if (e.has("match")) {
+                    JsonNode m = e.path("match");
+                    JsonNode left = m.path("left");
+                    JsonNode right = m.path("right");
+                    String op = m.path("op").asText();
+                    if (!"==".equals(op)) {
+                        narrowed = true;
+                    } else if ("iifname".equals(left.path("meta").path("key").asText())) {
+                        iif = right.asText();
+                    } else if ("oifname".equals(left.path("meta").path("key").asText())) {
+                        oif = right.asText();
+                    } else if ("saddr".equals(left.path("payload").path("field").asText())) {
+                        if (!sourceCoversTunnel(right, t)) narrowed = true;
+                    } else {
+                        narrowed = true;
+                    }
+                } else if (!e.has("counter") && !e.has("comment")) {
+                    narrowed = true; // an extension match (xt), a verdict we do not read, ...
+                }
+            }
+            if (narrowed) continue;
+            // The interface a rule or an earlier jump pins the traffic to: ours, or this rule says nothing.
+            if (iif != null && !iif.equals(t.wg())) continue;
+            boolean pinned = fromTunnel || iif != null;
+            if (oif != null && !oif.equals(t.wan())) continue;
+            if (accept && pinned) return true;
+            if (jump != null && allows(family, table, jump, rules, t, seen, depth + 1, pinned)) return true;
+        }
+        return false;
+    }
+
+    private static boolean sourceCoversTunnel(JsonNode right, Tunnel t) {
+        try {
+            IpSubnet src;
+            if (right.isTextual()) {
+                String a = right.asText();
+                src = IpSubnet.parse(a + (a.contains(":") ? "/128" : "/32"));
+            } else if (right.has("prefix")) {
+                src = IpSubnet.parse(right.path("prefix").path("addr").asText() + "/" + right.path("prefix").path("len").asInt());
+            } else {
+                return false;
+            }
+            IpSubnet tunnel = src.isV6() ? t.v6() : t.v4();
+            return tunnel != null && src.containsSubnet(tunnel);
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     private List<String> ufwHints() {

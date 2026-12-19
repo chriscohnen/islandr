@@ -250,7 +250,10 @@ interface to what the tunnel carries (the interface's MTU minus the headers; the
 rules `islandr:mss-clamp` sit at the top of the forward chain). A hub whose
 `wg0.conf` used to carry `iptables -t mangle ... -j TCPMSS --clamp-mss-to-pmtu`
 or `nft ... maxseg size set` lines in `PostUp` and `PreDown` can drop them; keeping
-them does no harm, both sides set the same value. If Docker, ufw or another firewall
+them does no harm, both sides set the same value. Editing `wg0.conf` changes nothing
+in the running kernel: rules that `wg-quick` already added stay until the next reboot
+or until you delete them by hand (`iptables -t mangle -D …` with the same arguments
+as the line you removed). Do not restart `wg-quick@wg0` for this; it drops every tunnel. If Docker, ufw or another firewall
 also drops forwarded packets, it needs its own allow rule for the partner range;
 Islandr's `accept` is not the last word.
 

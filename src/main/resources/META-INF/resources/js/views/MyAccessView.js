@@ -399,8 +399,14 @@ export default defineComponent({
       window.open(this.httpLinkUrl(resource, port, link, true), "_blank", "noopener,noreferrer");
     },
 
+    // "All ports" (0) and ranges have no single address to open, so they are a plain chip.
     isWebPort(port) {
-      return port.protocol === "HTTP" || port.protocol === "HTTPS";
+      return (port.protocol === "HTTP" || port.protocol === "HTTPS") && port.port > 0 && !port.portEnd;
+    },
+
+    portLabel(port) {
+      if (!port.port) return t("resources.port_all");
+      return port.portEnd ? port.port + "–" + port.portEnd : String(port.port);
     },
 
     isRdpPort(port) {
@@ -1442,7 +1448,8 @@ export default defineComponent({
                         :aria-label="t('myaccess.rsv_duration')">
                   <option v-for="d in durationChoices(p)" :key="d" :value="d">{{ durationLabel(d) }}</option>
                 </select>
-                <button class="btn btn-primary btn-sm" :disabled="rsvBusy === p.id"
+                <button class="btn btn-primary btn-sm" :disabled="rsvBusy === p.id || !!viewAsUserId"
+                        :title="viewAsUserId ? t('myaccess.rsv_preview_disabled') : null"
                         @click="requestReservation(p)">{{ t('myaccess.rsv_request') }}</button>
               </template>
               <span v-if="rsvError[p.id]" style="font-size:var(--text-xs);color:var(--danger)">{{ rsvError[p.id] }}</span>
@@ -1607,7 +1614,7 @@ export default defineComponent({
                   <span>{{ p.label || t('myaccess.print_action') }}</span>
                 </a>
                 <span v-else class="myaccess-port-chip">
-                  <span class="mono">{{ p.port }}/{{ p.transport }}</span>
+                  <span class="mono">{{ portLabel(p) }}/{{ p.transport }}</span>
                   <span>{{ p.protocol }}</span>
                   <span v-if="p.label" style="color:var(--fg3)">{{ p.label }}</span>
                 </span>
@@ -1711,7 +1718,7 @@ export default defineComponent({
            phone at all, which the brief rules out and which has already been
            fixed twice in this codebase. -->
       <p class="myaccess-project-note">
-        <a href="https://islandr-gateway.net" target="_blank" rel="noopener"
+        <a href="https://github.com/chriscohnen/islandr" target="_blank" rel="noopener"
            class="myaccess-project-link">{{ t('myaccess.project_name') }}</a>
         <span aria-hidden="true"> · </span>{{ t('myaccess.project_license') }}
         <span aria-hidden="true"> · </span>{{ t('common.copyright') }}

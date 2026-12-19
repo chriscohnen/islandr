@@ -100,6 +100,7 @@ export default defineComponent({
     </div>
     <div v-else-if="data && data.foreignForward && !data.foreignForward.checked && data.status === 'ok'" class="callout callout-info" style="margin-bottom: var(--space-4)">
       <div>{{ t('firewall.foreign_unchecked') }}</div>
+      <a href="https://github.com/chriscohnen/islandr/blob/main/docs/install.md" target="_blank" rel="noopener" style="display: inline-block; margin-top: var(--space-2)">{{ t('firewall.foreign_unchecked_link') }}</a>
     </div>
 
     <div v-if="loading && !data" class="muted">{{ t('common.loading') }}</div>

@@ -92,6 +92,13 @@ export const EntraCertificatePanel = defineComponent({
         this.busy = false;
       }
     },
+    // The server reports in English; known outcomes map to localised text,
+    // anything else (unreachable, unexpected code) shows the server message.
+    msg(r) {
+      const key = "identity.cert_msg_" + (r.status === "ok" ? "ok" : r.code);
+      const text = r.status === "skipped" ? null : t(key);
+      return text && text !== key ? text : r.message;
+    },
     mark(r) { return r.status === "ok" ? "✓" : (r.status === "failed" ? "✕" : "–"); },
   },
   template: `
@@ -145,7 +152,7 @@ export const EntraCertificatePanel = defineComponent({
             <span aria-hidden="true">{{ mark(result) }}</span>
             <strong> {{ t('identity.test_status_' + result.status) }}</strong>
             <span v-if="result.code" class="mono" style="font-size: var(--text-xs); color: var(--fg3)"> ({{ result.code }})</span>
-            <div style="color: var(--fg2)">{{ result.message }}</div>
+            <div style="color: var(--fg2)">{{ msg(result) }}</div>
           </div>
         </div>
 
@@ -166,7 +173,7 @@ export const EntraCertificatePanel = defineComponent({
             <span aria-hidden="true">{{ mark(resultNext) }}</span>
             <strong> {{ t('identity.test_status_' + resultNext.status) }}</strong>
             <span v-if="resultNext.code" class="mono" style="font-size: var(--text-xs); color: var(--fg3)"> ({{ resultNext.code }})</span>
-            <div style="color: var(--fg2)">{{ resultNext.message }}</div>
+            <div style="color: var(--fg2)">{{ msg(resultNext) }}</div>
           </div>
         </div>
 

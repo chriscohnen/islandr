@@ -32,5 +32,5 @@ Detailed quality scenarios with response measures are in [Chapter 10](10-quality
 | Felix (Admin) | Sysadmin, 30–80 person company or technical home setup. Comfortable with Linux CLI, often in dark mode. | Dense data, exact values (IPs, public keys, handshake times as absolute timestamps on hover), fast ACL changes. Revoking access takes one click and the firewall is correct within 1 second. |
 | Lena (End User) | Knowledge worker, German-speaking, non-technical. Knows what a Wi-Fi password is. Will give up if she sees the word "CIDR" or "Public Key". | German UI, plain language ("Gerät", not "Peer"), "Verbindung erkannt" feedback. Can onboard a phone without contacting Felix. |
 | Tom (Power User) | Technical employee, not admin. Comfortable with the CLI, does not want to email his admin. | `.conf` download path for Linux workstation, no QR needed. Same Self-Service Portal as Lena, different path. |
-| Operator / Self-hoster | Runs the hub VM | Single binary install, SQLite file backup, optional Postgres. No SaaS dependency. |
+| Operator / Self-hoster | Runs the hub VM | Single binary install, SQLite file backup. No SaaS dependency. |
 | Developer / Contributor | Extends Islandr | `git clone && ./gradlew quarkusDev` works immediately. Clear package boundaries. |

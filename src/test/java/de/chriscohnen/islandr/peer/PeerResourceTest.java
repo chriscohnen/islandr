@@ -1101,6 +1101,22 @@ class PeerResourceTest {
                 .body("privateKey", notNullValue());
     }
 
+    /** rev-check-create-race: a refused address must leave nothing behind on the hub. */
+    @Test
+    void createWithAnAddressInUse_is409_andTheNewKeyNeverReachesTheHub() {
+        String userId = createUser();
+        given().contentType("application/json")
+                .body("{ \"name\": \"first-owner\", \"assignedIp\": \"10.8.0.192\" }")
+                .when().post("/api/v1/users/" + userId + "/peers").then().statusCode(201);
+        String lateKey = "Zm9yLXRoZS1yYWNlLXRlc3QtMzItYnl0ZXMtMTIzNDU=";
+        given().contentType("application/json")
+                .body("{ \"name\": \"second-owner\", \"assignedIp\": \"10.8.0.192\", \"publicKey\": \"" + lateKey + "\" }")
+                .when().post("/api/v1/users/" + userId + "/peers").then().statusCode(409);
+        de.chriscohnen.islandr.wg.MockWgAdapter mock =
+                (de.chriscohnen.islandr.wg.MockWgAdapter) io.quarkus.arc.ClientProxy.unwrap(wgAdapter);
+        assertThat(mock.showPeers("wg0")).noneMatch(p -> lateKey.equals(p.publicKey()));
+    }
+
     @Test
     void rotateKey_preservesPresharedKey() {
         String userId = createUser();

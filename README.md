@@ -101,7 +101,7 @@ check runs only when you ask for it.
 | | |
 |---|---|
 | Install | a single ~40 MB binary, or the container image |
-| Database | SQLite file, or PostgreSQL |
+| Database | one SQLite file |
 | TLS | built in, with automatic Let's Encrypt — a reverse proxy stays optional |
 | Privileges | runs unprivileged; `sudo` scoped to `nft` and `wg` ([ADR-0011](docs/adr/0011-process-privilege-model.md)) |
 
