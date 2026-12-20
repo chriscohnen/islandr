@@ -213,6 +213,23 @@ func TestNftValidateAndReloadUseConstantPath(t *testing.T) {
 	}
 }
 
+func TestNftListRulesetIsReadOnlyAndFixed(t *testing.T) {
+	ex := &recordingExec{out: `{"nftables":[]}`}
+	h := NewHandler(ex, testConfig())
+	// a caller-supplied argument must not reach the command line
+	resp := handleLine(t, h, `{"op":"nft_list_ruleset","pubkey":"; flush ruleset"}`)
+	if !resp.Ok {
+		t.Fatalf("nft_list_ruleset should succeed: %q", resp.Error)
+	}
+	if resp.Dump != `{"nftables":[]}` {
+		t.Fatalf("dump = %q", resp.Dump)
+	}
+	want := []string{"nft", "-j", "list", "ruleset"}
+	if !equalArgs(ex.calls[0], want) {
+		t.Fatalf("wrong command: %v", ex.calls[0])
+	}
+}
+
 func TestExecErrorSurfacedAsNotOk(t *testing.T) {
 	ex := &recordingExec{err: errString("nft: syntax error")}
 	h := NewHandler(ex, testConfig())

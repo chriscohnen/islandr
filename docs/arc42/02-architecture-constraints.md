@@ -8,7 +8,7 @@
 | TC-2 | Production artifact is a single native binary (Quarkus + GraalVM Mandrel). No JVM install required on the hub VM. | PRD N-03, [ADR-0001](../adr/0001-quarkus-backend.md) |
 | TC-3 | No external service dependencies at runtime. No SaaS, no cloud API, no external database. The binary runs air-gapped if needed. | PRD N-01 |
 | TC-4 | TLS termination is handled by the reverse proxy (Caddy, nginx, or Traefik), not by Islandr itself. Islandr listens on plain HTTP internally. | PRD N-04 |
-| TC-5 | Persistence is SQLite by default. PostgreSQL is supported via env vars. One set of Flyway migrations covers both dialects. | [ADR-0004](../adr/0004-sqlite-dev-postgres-prod.md) |
+| TC-5 | Persistence is SQLite, the only supported database. One set of Flyway migrations. | [ADR-0035](../adr/0035-sqlite-is-the-only-database.md) (supersedes [ADR-0004](../adr/0004-sqlite-dev-postgres-prod.md)) |
 | TC-6 | Frontend uses Vue.js loaded via ESM import maps (no npm, no bundler in dev). Production ships esbuild-bundled static files served by the Quarkus binary. | [ADR-0002](../adr/0002-vue-without-npm.md) |
 | TC-7 | Firewall enforcement uses nftables exclusively. ufw is not used. Rules are generated programmatically and validated with `nft -c -f` before every atomic reload. | [ADR-0003](../adr/0003-nftables-replaces-ufw.md) |
 | TC-8 | The hub VM holds no UCG credentials and initiates no connections into the trusted internal network. | [ADR-0005](../adr/0005-hub-only-firewall.md) |

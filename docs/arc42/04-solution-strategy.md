@@ -7,7 +7,7 @@
 | Single-binary deployment (Q-3) | Quarkus 3 with GraalVM Mandrel native image. JVM for dev, native binary for production. | [ADR-0001](../adr/0001-quarkus-backend.md) |
 | Frontend without npm (TC-6) | Vue.js via ESM import maps in dev. esbuild-bundled static assets served by the Quarkus binary in production. | [ADR-0002](../adr/0002-vue-without-npm.md) |
 | Firewall correctness (Q-2) | nftables replaces ufw. Full ruleset recomputed from DB state on every relevant change. Validated before every atomic reload. | [ADR-0003](../adr/0003-nftables-replaces-ufw.md) |
-| Flexible persistence (TC-5) | SQLite for dev and small self-hosters. PostgreSQL for team deployments. Same code path — only the JDBC driver and dialect differ. | [ADR-0004](../adr/0004-sqlite-dev-postgres-prod.md) |
+| One-file persistence (TC-5) | SQLite is the only supported database; backup is the S3 backup or a `sqlite3 .backup` copy. | [ADR-0035](../adr/0035-sqlite-is-the-only-database.md) |
 | Hub security (Q-1) | No UCG credentials on the hub. nftables enforces only hub-local rules. v2 pull-mode agent for internal network enforcement. | [ADR-0005](../adr/0005-hub-only-firewall.md) |
 | Access modelling (Q-4, Q-5) | NIST RBAC0 with resource-level granularity. `(peer.ip, resource.ip, transport, port)` per rule. No site-CIDR targets. | [ADR-0006](../adr/0006-resource-level-acl.md) |
 | Private key safety | `retention=never` by default: private key in create-peer response only, never stored. `plaintext` opt-in for re-display. | [ADR-0007](../adr/0007-private-key-retention.md) |

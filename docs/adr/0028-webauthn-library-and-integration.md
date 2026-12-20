@@ -150,3 +150,10 @@ That offline reset is deliberately not treated as a backdoor, because it does no
 - W3C Web Authentication Level 2 — the origin-binding property the phishing-resistance criterion rests on
 - Quarkus Security WebAuthn guide — source for the extension's `WebAuthnUserProvider` requirement and its own cookie/session handling
 - `SessionFilter`, `SessionService`, `OidcAuthResource` (`src/main/java/de/chriscohnen/islandr/auth/`) — the chokepoint and the hand-rolled-OIDC precedent this decision preserves
+
+> **Update 2026-12-20 (review F7, 1.7.0):** any admin session could enrol a key
+> for the one recovery identity, and the keys outlived the ENV password. Now only
+> a session that signed in as the recovery admin may register a key (any admin
+> may still list and remove), and sign-in with a key is refused while
+> `ISLANDR_ADMIN_PASSWORD` is unset. Keys per account (passkeys) stay a separate
+> feature.

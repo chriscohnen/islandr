@@ -34,6 +34,7 @@ class EntraAccountSyncTest {
 
     @Inject EntraAccountSync sync;
     @Inject FakeHttpFetcher http;
+    @Inject EntraCertificateService certificates;
 
     private final List<String> created = new ArrayList<>();
 
@@ -187,6 +188,35 @@ class EntraAccountSyncTest {
 
         assertThat(r.status()).isEqualTo("failed");
         assertThat(enabled(user)).isTrue();
+    }
+
+    @Test
+    void withACertificate_theTokenRequestCarriesAnAssertionAndNoSecret() {
+        QuarkusTransaction.requiringNew().run(() -> {
+            OidcProvider p = OidcProvider.findById(OidcProvider.MICROSOFT);
+            p.clientSecret = null;
+        });
+        certificates.generate();
+        certificates.setAuthMethod("certificate");
+        linkedUser("oid-cert"); // with nobody to ask about, the run ends before any token is needed
+        try {
+            sync.run();
+
+            assertThat(FakeHttpFetcher.calls).anySatisfy(c -> {
+                assertThat(c.url()).isEqualTo(TOKEN_URL);
+                assertThat(c.form()).containsKey("client_assertion")
+                        .containsEntry("client_assertion_type", ClientAuth.ASSERTION_TYPE)
+                        .doesNotContainKey("client_secret");
+            });
+        } finally {
+            QuarkusTransaction.requiringNew().run(() -> {
+                OidcProvider p = OidcProvider.findById(OidcProvider.MICROSOFT);
+                p.authMethod = OidcProvider.AUTH_SECRET;
+                p.certPem = null;
+                p.certKeyPem = null;
+                p.certNotAfter = null;
+            });
+        }
     }
 
     @Test

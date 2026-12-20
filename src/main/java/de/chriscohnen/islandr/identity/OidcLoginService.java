@@ -37,6 +37,7 @@ public class OidcLoginService {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Inject OidcProviderRegistry registry;
+    @Inject ClientAuth clientAuth;
     @Inject IdTokenVerifier idTokens;
     @Inject AvatarFetcher avatars;
     @Inject SessionService sessions;
@@ -145,7 +146,7 @@ public class OidcLoginService {
         ResolvedOidcProvider p = registry.find(key).orElseThrow(
                 () -> new BadRequestException("unknown provider: " + key));
         if (!p.enabled()) throw new BadRequestException("provider not enabled: " + key);
-        if (p.clientId() == null || p.clientSecret() == null) {
+        if (p.clientId() == null || !clientAuth.hasCredential(p)) {
             throw new BadRequestException("provider missing credentials: " + key);
         }
         return p;
@@ -160,7 +161,7 @@ public class OidcLoginService {
         form.put("redirect_uri", redirectUri);
         form.put("code_verifier", codeVerifier);
         form.put("client_id", p.clientId());
-        form.put("client_secret", p.clientSecret());
+        form.putAll(clientAuth.fields(p, p.endpoints().token()));
         try {
             HttpFetcher.Response r = http.postForm(p.endpoints().token(), form, null);
             if (r.status() != 200) {

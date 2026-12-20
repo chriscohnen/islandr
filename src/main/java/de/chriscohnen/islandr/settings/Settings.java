@@ -309,6 +309,16 @@ public class Settings extends PanacheEntityBase {
     @Column(name = "activity_retention_days", nullable = false)
     public int activityRetentionDays = 180;
 
+    // psk-default-on: whether a new device gets its own pre-shared key when the
+    // request does not say. On by default; an explicit choice per device wins.
+    @Column(name = "psk_by_default", nullable = false, columnDefinition = "INTEGER")
+    public boolean pskByDefault = true;
+
+    // audit-retention: audit entries older than this many days are removed by a
+    // daily job. 0 = keep forever. There is no other way to delete an entry.
+    @Column(name = "audit_retention_days", nullable = false)
+    public int auditRetentionDays = 0;
+
     // Opt-in for the resource-name DNS resolver (ADR-0023). When true,
     // DnsResolverService binds a listener on the hub's own tunnel IP, and
     // PeerService.renderConf injects that same IP as every peer's primary

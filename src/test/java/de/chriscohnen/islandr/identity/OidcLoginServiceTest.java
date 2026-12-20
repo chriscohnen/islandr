@@ -32,6 +32,7 @@ class OidcLoginServiceTest {
     @Inject de.chriscohnen.islandr.webhook.WebhookService webhookSvc;
     @Inject FakeHttpFetcher http;
     @Inject OidcProviderService providers;
+    @Inject EntraCertificateService certificates;
     @Inject de.chriscohnen.islandr.settings.SettingsService settingsSvc;
 
     private static int kidCounter;
@@ -289,6 +290,38 @@ class OidcLoginServiceTest {
                 .contains("nonce=" + parts[1])
                 .contains("code_challenge=" + challenge)
                 .contains("code_challenge_method=S256");
+    }
+
+    @Test
+    void callback_microsoftWithACertificate_sendsAnAssertionInsteadOfTheSecret() {
+        enable("microsoft");
+        String tokenUrl = "https://login.microsoftonline.com/" + TENANT + "/oauth2/v2.0/token";
+        stubTokenExchange(tokenUrl, msJwt.signIdToken(TestJwt.microsoftClaims(
+                TENANT, MS_CLIENT, "ms-sub-cert", "cert@firma.de", "Cora")), "tok");
+        certificates.generate();
+        certificates.setAuthMethod("certificate");
+        try {
+            oidc.handleCallback("microsoft", "c", "s", "s.test-nonce.v", REDIRECT_URI);
+
+            assertThat(FakeHttpFetcher.calls).anySatisfy(c -> {
+                assertThat(c.url()).isEqualTo(tokenUrl);
+                assertThat(c.form()).containsKey("client_assertion")
+                        .containsEntry("client_assertion_type", ClientAuth.ASSERTION_TYPE)
+                        .doesNotContainKey("client_secret")
+                        .containsEntry("code_verifier", "v");
+            });
+        } finally {
+            clearCertificate();
+        }
+    }
+
+    @Transactional
+    void clearCertificate() {
+        OidcProvider p = OidcProvider.findById(OidcProvider.MICROSOFT);
+        p.authMethod = OidcProvider.AUTH_SECRET;
+        p.certPem = null;
+        p.certKeyPem = null;
+        p.certNotAfter = null;
     }
 
     @Test

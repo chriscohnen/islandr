@@ -35,6 +35,9 @@ public final class IpSubnet {
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("Invalid prefix in CIDR: " + cidr);
         }
+        if (!de.chriscohnen.islandr.validation.IpLiteral.isIp(host)) {
+            throw new IllegalArgumentException("Invalid IP address in CIDR: " + host);
+        }
         InetAddress addr;
         try {
             addr = InetAddress.getByName(host);
@@ -90,6 +93,11 @@ public final class IpSubnet {
     /** Returns the WireGuard server address (network + 1 convention). */
     public String networkAddress() {
         return intToAddr(networkInt.add(BigInteger.ONE), v6 ? 16 : 4);
+    }
+
+    /** The subnet in its canonical form, host bits cleared: "10.8.0.1/24" → "10.8.0.0/24". */
+    public String networkCidr() {
+        return intToAddr(networkInt, v6 ? 16 : 4) + "/" + prefix;
     }
 
     public int prefix() {

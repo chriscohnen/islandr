@@ -107,11 +107,9 @@ class ExternalSiteEgressTest {
         external(PARTNER_CIDR);
         wan("eth0");
         String text = QuarkusTransaction.requiringNew().call(() -> rules.build().rulesetText());
-        String net = QuarkusTransaction.requiringNew().call(() -> {
-            Settings s = settings.get();
-            var subnet = de.chriscohnen.islandr.peer.IpSubnet.parse(s.wgSubnet);
-            return subnet.networkAddress() + "/" + subnet.prefix();
-        });
+        // The tunnel network itself (host bits cleared), not the hub's own address in it.
+        String net = QuarkusTransaction.requiringNew().call(() ->
+                de.chriscohnen.islandr.peer.IpSubnet.parse(settings.get().wgSubnet).networkCidr());
         assertThat(text).contains("chain postrouting")
                 .contains("type nat hook postrouting priority srcnat; policy accept;")
                 .contains("oifname \"eth0\" ip saddr " + net + " ip daddr " + PARTNER_CIDR + " masquerade");

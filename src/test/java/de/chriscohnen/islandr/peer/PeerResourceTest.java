@@ -1101,6 +1101,22 @@ class PeerResourceTest {
                 .body("privateKey", notNullValue());
     }
 
+    /** rev-check-create-race: a refused address must leave nothing behind on the hub. */
+    @Test
+    void createWithAnAddressInUse_is409_andTheNewKeyNeverReachesTheHub() {
+        String userId = createUser();
+        given().contentType("application/json")
+                .body("{ \"name\": \"first-owner\", \"assignedIp\": \"10.8.0.192\" }")
+                .when().post("/api/v1/users/" + userId + "/peers").then().statusCode(201);
+        String lateKey = "Zm9yLXRoZS1yYWNlLXRlc3QtMzItYnl0ZXMtMTIzNDU=";
+        given().contentType("application/json")
+                .body("{ \"name\": \"second-owner\", \"assignedIp\": \"10.8.0.192\", \"publicKey\": \"" + lateKey + "\" }")
+                .when().post("/api/v1/users/" + userId + "/peers").then().statusCode(409);
+        de.chriscohnen.islandr.wg.MockWgAdapter mock =
+                (de.chriscohnen.islandr.wg.MockWgAdapter) io.quarkus.arc.ClientProxy.unwrap(wgAdapter);
+        assertThat(mock.showPeers("wg0")).noneMatch(p -> lateKey.equals(p.publicKey()));
+    }
+
     @Test
     void rotateKey_preservesPresharedKey() {
         String userId = createUser();
@@ -1116,6 +1132,24 @@ class PeerResourceTest {
         given().contentType("application/json").when().post("/api/v1/peers/" + peerId + "/rotate-key")
                 .then().statusCode(200)
                 .body("peer.hasPresharedKey", equalTo(true));
+    }
+
+    /** psk-default-on: without the field a device gets a pre-shared key; only an explicit false leaves it out. */
+    @Test
+    void newPeer_getsAPresharedKeyUnlessExplicitlyDeclined() {
+        String userId = createUser();
+        int last = java.util.concurrent.ThreadLocalRandom.current().nextInt(100, 150);
+        given().contentType("application/json")
+                .body("{ \"name\": \"psk-default\", \"assignedIp\": \"10.8.0." + last + "\" }")
+                .when().post("/api/v1/users/" + userId + "/peers")
+                .then().statusCode(201)
+                .body("peer.hasPresharedKey", equalTo(true))
+                .body("presharedKey", notNullValue());
+        given().contentType("application/json")
+                .body("{ \"name\": \"psk-declined\", \"assignedIp\": \"10.8.0." + (last + 100) + "\", \"generatePresharedKey\": false }")
+                .when().post("/api/v1/users/" + userId + "/peers")
+                .then().statusCode(201)
+                .body("peer.hasPresharedKey", equalTo(false));
     }
 
     @Test

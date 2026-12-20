@@ -405,7 +405,7 @@ class DnsQueryHandlerTest {
     @Transactional
     void resolvableCount_includesTheHub() {
         long resourcesAndPeers = Resource.<Resource>list("dnsName is not null").stream()
-                .mapToLong(r -> 1 + r.dnsAliases.size()).sum() + Peer.count();
+                .mapToLong(r -> (1 + r.dnsAliases.size()) * (r.dnsWildcard ? 2 : 1)).sum() + Peer.count();
         Settings s = Settings.findById(Settings.SINGLETON_ID);
         s.dnsResolverEnabled = true;
         s.dnsResolverZone = ZONE;

@@ -38,12 +38,14 @@ public final class ResourceDto {
             // time so a later table refresh can't leave a stale name behind.
             String vendor,
             // Public name for portal links; external networks only. Null = none.
-            String linkFqdn
+            String linkFqdn,
+            // Also answers one label below dnsName and each alias ("*.<name>").
+            boolean dnsWildcard
     ) {
         public static Response from(Resource r, List<PortResponse> ports) {
             return new Response(r.id, r.siteId, r.name, r.ip, r.ip6, r.description, r.type, r.dnsName, r.dnsFlat,
                     r.dnsAliases.stream().sorted().toList(), ports, r.createdAt, r.mac,
-                    de.chriscohnen.islandr.discovery.OuiVendorLookup.vendorFor(r.mac).orElse(null), r.linkFqdn);
+                    de.chriscohnen.islandr.discovery.OuiVendorLookup.vendorFor(r.mac).orElse(null), r.linkFqdn, r.dnsWildcard);
         }
     }
 
@@ -88,7 +90,7 @@ public final class ResourceDto {
 
     public record PortLinkRequest(
             @NotBlank @Size(max = 64) String label,
-            @Pattern(regexp = "^(@fqdn|ip|[a-z0-9-]{0,63})$", message = "host must be 'ip', '@fqdn' or one of the resource's DNS names")
+            @Pattern(regexp = "^(@fqdn|ip|[a-z0-9-]{0,63}|[a-z0-9-]{1,63}\\.[a-z0-9-]{1,63})$", message = "host must be 'ip', '@fqdn' or one of the resource's DNS names")
             String host,
             @Pattern(regexp = "^(/[^\\s]*)?$", message = "path must start with /")
             @Size(max = 255) String path
@@ -142,8 +144,19 @@ public final class ResourceDto {
             // Optional — the public host name a partner machine in an external
             // network is known by, for portal links. Checked in ResourceService.
             @jakarta.validation.constraints.Size(max = 253)
-            String linkFqdn
+            String linkFqdn,
+
+            // Optional — also answer one label below the name and each alias. Ignored
+            // when dnsName is blank.
+            boolean dnsWildcard
     ) {
+        /** Request without the wildcard flag. */
+        public UpsertRequest(String name, String ip, String description, String type,
+                             String dnsName, boolean dnsFlat, String mac, List<String> dnsAliases,
+                             String ip6, String linkFqdn) {
+            this(name, ip, description, type, dnsName, dnsFlat, mac, dnsAliases, ip6, linkFqdn, false);
+        }
+
         /** Request without the link name. */
         public UpsertRequest(String name, String ip, String description, String type,
                              String dnsName, boolean dnsFlat, String mac, List<String> dnsAliases, String ip6) {
@@ -283,7 +296,7 @@ public final class ResourceDto {
             Boolean autoApproveReservations,
             // resource-links-by-name: null/blank = follow the global switch,
             // "ip", or one of the resource's own DNS labels (checked in the service).
-            @Pattern(regexp = "^(@fqdn|[a-z0-9-]{0,63})$", message = "linkHost must be 'ip', '@fqdn' or one of the resource's DNS names")
+            @Pattern(regexp = "^(@fqdn|[a-z0-9-]{0,63}|[a-z0-9-]{1,63}\\.[a-z0-9-]{1,63})$", message = "linkHost must be 'ip', '@fqdn' or one of the resource's DNS names")
             String linkHost,
             // ssh-default-user: a login name only — letters, digits, dot, underscore, hyphen. No
             // space, "@" or "/", so it cannot reshape the ssh:// address it goes into. Used for

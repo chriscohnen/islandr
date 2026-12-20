@@ -122,7 +122,7 @@ ISLANDR_USE_SUDO=true
 # Set ISLANDR_DISCOVERY_MODE=mock to get two fixed synthetic hosts instead
 # (e.g. a staging box you don't want probing a real subnet).
 
-# Database (SQLite — adequate for small teams; see ADR-0004 for PostgreSQL path)
+# Database (SQLite, the only supported database; see ADR-0035)
 QUARKUS_DATASOURCE_JDBC_URL=jdbc:sqlite:/var/lib/islandr/data/islandr.db
 
 # HTTP — bind to loopback only; put a reverse proxy in front for TLS

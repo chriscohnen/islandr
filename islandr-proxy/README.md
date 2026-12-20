@@ -19,6 +19,7 @@ vectors** (never a shell string). Anything outside the allowlist is rejected.
 | `wg_show` | `{op}` | `wg show wg0 dump` → `{ok, dump}` |
 | `nft_validate` | `{op}` | `nft -c -f /var/lib/islandr/ruleset.nft` |
 | `nft_reload` | `{op}` | `nft -f /var/lib/islandr/ruleset.nft` |
+| `nft_list_ruleset` | `{op}` | `nft -j list ruleset` → `{ok, dump}` (read-only; the app looks for other firewalls' forward chains) |
 
 Response is always one JSON line: `{"ok":true}` / `{"ok":true,"dump":"…"}` /
 `{"ok":false,"error":"…"}`.

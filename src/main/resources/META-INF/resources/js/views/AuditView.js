@@ -1,6 +1,5 @@
 import { defineComponent } from "vue";
 import { t, locale, formatDate } from "/js/i18n.js";
-import { onEscape } from "/js/keyboard.js";
 
 // Reverse-chronological audit log. Backend paginates via ?before=<iso>
 // — we keep a stack of cursors so "Zurück" can pop back to the previous page.
@@ -23,11 +22,6 @@ export default defineComponent({
       cursorStack: [null],
       // Expanded row toggle by id — collapse meta JSON by default.
       expanded: {},
-      // Purge dialog
-      purgeModal: false,
-      purgeBefore: "",
-      purging: false,
-      purgeError: null,
       lang: locale.current,
     };
   },
@@ -52,10 +46,6 @@ export default defineComponent({
   },
   async mounted() {
     await this.load();
-    this._offEscape = onEscape(() => { if (this.purgeModal) this.purgeModal = false; });
-  },
-  beforeUnmount() {
-    if (this._offEscape) this._offEscape();
   },
   methods: {
     t(key, vars) { return t(key, vars); },
@@ -100,38 +90,6 @@ export default defineComponent({
       if (this.cursorStack.length <= 1) return;
       this.cursorStack.pop();
       await this.load();
-    },
-    openPurge() {
-      // Default to 90 days ago as a sensible starting point.
-      const d = new Date();
-      d.setDate(d.getDate() - 90);
-      this.purgeBefore = d.toISOString().slice(0, 10);
-      this.purgeError = null;
-      this.purgeModal = true;
-    },
-    async confirmPurge() {
-      if (!this.purgeBefore) return;
-      this.purging = true;
-      this.purgeError = null;
-      try {
-        const iso = new Date(this.purgeBefore + "T00:00:00Z").toISOString();
-        const res = await fetch("/api/v1/audit?before=" + encodeURIComponent(iso), { method: "DELETE" });
-        if (!res.ok) {
-          const body = await res.text();
-          throw new Error("HTTP " + res.status + (body ? " — " + body.slice(0, 200) : ""));
-        }
-        const result = await res.json();
-        this.purgeModal = false;
-        // Reload to reflect the deletion; reset to first page.
-        this.cursorStack = [null];
-        await this.load();
-        this.error = null;
-        this.info = t("audit.purge_success", { count: result.deleted, date: this.purgeBefore });
-      } catch (e) {
-        this.purgeError = t("audit.error_purge", { error: e.message });
-      } finally {
-        this.purging = false;
-      }
     },
     toggleExpand(id) {
       this.expanded = { ...this.expanded, [id]: !this.expanded[id] };
@@ -213,7 +171,6 @@ export default defineComponent({
   template: `
     <div class="page-header">
       <h1>{{ t('audit.title') }}</h1>
-      <button class="btn btn-ghost btn-sm" @click="openPurge">{{ t('audit.purge_btn') }}</button>
     </div>
 
     <div class="card card-pad" style="margin-bottom: var(--space-4)">
@@ -298,31 +255,6 @@ export default defineComponent({
         <button class="btn btn-ghost btn-sm" :disabled="!canGoNext" @click="nextPage">{{ t('audit.page_next') }}</button>
         <div class="muted" style="font-family: var(--font-sans); text-transform: none; letter-spacing: 0; font-size: var(--text-sm)">
           {{ pageInfo }}
-        </div>
-      </div>
-    </div>
-
-    <div v-if="purgeModal" class="modal-backdrop" @click.self="purgeModal = false">
-      <div class="modal modal-sm">
-        <div class="modal-header">
-          <h2>{{ t('audit.purge_title') }}</h2>
-          <button class="btn btn-ghost btn-sm" @click="purgeModal = false">✕</button>
-        </div>
-        <div class="modal-body">
-          <p style="margin: 0 0 var(--space-4); color: var(--fg2); font-size: var(--text-sm)">
-            {{ t('audit.purge_desc') }}
-          </p>
-          <div class="field" style="margin: 0">
-            <label for="purgeDate">{{ t('audit.purge_label') }}</label>
-            <input id="purgeDate" class="input mono" type="date" v-model="purgeBefore" />
-          </div>
-          <div v-if="purgeError" class="error-banner" style="margin-top: var(--space-3)">{{ purgeError }}</div>
-        </div>
-        <div class="modal-footer">
-          <button type="button" class="btn btn-ghost" @click="purgeModal = false">{{ t('common.cancel') }}</button>
-          <button type="button" class="btn btn-primary" :disabled="!purgeBefore || purging" @click="confirmPurge">
-            {{ purging ? t('audit.purge_deleting') : t('audit.purge_btn_ok') }}
-          </button>
         </div>
       </div>
     </div>

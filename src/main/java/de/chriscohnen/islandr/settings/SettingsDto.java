@@ -115,7 +115,12 @@ public final class SettingsDto {
             String wanInterface,
             String wanInterfaceDetected,
             // resource-links-by-name (1.4.0)
-            boolean portalLinksUseDnsName
+            boolean portalLinksUseDnsName,
+            // audit-retention: days to keep audit entries, 0 = forever
+            int auditRetentionDays,
+            // psk-default-on: the default for new devices, and how many active ones lack a key
+            boolean pskByDefault,
+            long peersWithoutPsk
     ) {
         public static Response from(Settings s, String version, boolean encryptionKeyConfigured, String wgInterface,
                                      Instant tlsCertExpiresAt, de.chriscohnen.islandr.tls.TlsService.CertInfo tlsCertInfo,
@@ -173,7 +178,11 @@ public final class SettingsDto {
                     trustedProxiesSeed,
                     tlsFingerprint, tlsNamesOutOfDate, hubCertNames,
                     s.wanInterface, wanInterfaceDetected,
-                    s.portalLinksUseDnsName);
+                    s.portalLinksUseDnsName,
+                    s.auditRetentionDays,
+                    s.pskByDefault,
+                    de.chriscohnen.islandr.peer.Peer.count(
+                            "enabled = true and (presharedKey is null or presharedKey = '')"));
         }
     }
 
@@ -369,6 +378,15 @@ public final class SettingsDto {
                     message = "an interface name has 1-15 letters, digits, '_', '.' or '-'")
             String wanInterface
     ) {}
+
+    /** psk-default-on: body of {@code PUT /api/v1/settings/psk-default}. */
+    public record PskDefaultRequest(boolean pskByDefault) {}
+
+    /** audit-retention: body of {@code PUT /api/v1/settings/audit-retention}. 0 = keep forever, else 30 or more. */
+    public record AuditRetentionRequest(
+            @jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(3650) Integer days,
+            // true = the admin has seen how many entries go at once and agreed
+            Boolean confirm) {}
 
     /** resource-links-by-name: body of {@code PUT /api/v1/settings/portal-links}. */
     public record PortalLinksRequest(boolean portalLinksUseDnsName) {}

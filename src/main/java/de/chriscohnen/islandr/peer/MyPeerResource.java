@@ -339,7 +339,7 @@ public class MyPeerResource {
                 null,
                 body.deviceType(),
                 autoMtu,
-                false,  // generatePresharedKey — PSK is an admin-only option
+                null,   // generatePresharedKey — default: every device gets its own pre-shared key
                 null, null, null, // lat/lng/locationLabel — site-only, n/a for self-service client peers
                 validateSelfServiceEdge(userId, body.edgeHubId()));
         PeerDto.CreateResponse out = peers.createForUser(userId, req);
@@ -424,6 +424,28 @@ public class MyPeerResource {
         // any future "rule based on peer" generation consistent. Cheap.
         rulesets.recomputeFromHook();
         return out;
+    }
+
+    /**
+     * psk-default-on: the owner gives a device a pre-shared key, or a new one,
+     * without changing its key pair. The response is the device's configuration
+     * as {@code GET /{id}/conf} shows it, with the key in it; the owner pastes
+     * {@code PresharedKey} into the tunnel and reconnects.
+     */
+    @POST
+    @Path("/{id}/preshared-key")
+    @jakarta.ws.rs.Consumes(jakarta.ws.rs.core.MediaType.WILDCARD)  // no body
+    public PeerDto.CreateResponse rotatePskMine(@Context ContainerRequestContext ctx,
+                                                @PathParam("id") String id) {
+        AuthContext a = Auth.require(ctx);
+        String userId = requireOrgUserId(a);
+        Peer existing = ownedOr404(id, userId);
+        boolean had = existing.presharedKey != null && !existing.presharedKey.isBlank();
+        peers.rotatePresharedKey(id);
+        audit.logUpdate(a.principal(), "peer.psk_rotate", "Peer:" + id,
+                Map.of("hadPresharedKey", had), Map.of("hadPresharedKey", true));
+        rulesets.recomputeFromHook();
+        return peers.reshow(id);
     }
 
     /**

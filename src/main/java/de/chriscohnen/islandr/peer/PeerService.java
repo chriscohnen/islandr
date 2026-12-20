@@ -44,6 +44,7 @@ public class PeerService {
     }
 
     @Inject WgAdapter wg;
+    @Inject PendingPeerRemovals pendingRemovals;
     @Inject QrService qr;
     @Inject SettingsService settingsSvc;
     @Inject RulesetService rulesets;
@@ -144,11 +145,27 @@ public class PeerService {
         }
         peer.mtu = (req.mtu() != null && req.mtu() > 0) ? req.mtu() : null;
         String presharedKey = null;
-        if (req.generatePresharedKey()) {
+        // psk-default-on: an explicit choice wins, otherwise the setting decides (on by default).
+        boolean wantPsk = req.generatePresharedKey() != null
+                ? req.generatePresharedKey()
+                : settings.pskByDefault;
+        if (wantPsk) {
             presharedKey = wg.genPsk();
             peer.presharedKey = presharedKey;
         }
         peer.persist();
+        // The unique index on the address is the real guard; validateAssignedIp is only a
+        // friendlier early answer and races with a second request. Flush now, so a lost race
+        // fails here, before wg set — afterwards the other peer's address would be taken from it
+        // on the hub while the database stays healthy (rev-check-create-race).
+        try {
+            peer.flush();
+        } catch (jakarta.persistence.PersistenceException e) {
+            throw new WebApplicationException(
+                    Response.status(Response.Status.CONFLICT)
+                            .entity("the address is already assigned to another peer")
+                            .build());
+        }
 
         try {
             setOnHub(peer, publicKeyToStore, presharedKey);
@@ -516,6 +533,33 @@ public class PeerService {
         return PeerDto.Response.from(peer);
     }
 
+    /**
+     * Gives a device a new pre-shared key (or its first one) without touching its
+     * key pair. The owner then copies the key into the device's tunnel config,
+     * which is why the caller shows it once ({@link #reshow}). When the proxy is
+     * down the key is stored and the reconciler pushes it later, as everywhere else.
+     */
+    @Transactional
+    public PeerDto.Response rotatePresharedKey(String peerId) {
+        Peer peer = Peer.findById(peerId);
+        if (peer == null) throw new NotFoundException("peer not found: " + peerId);
+        String psk = wg.genPsk();
+        peer.presharedKey = psk;
+        peer.pskRotatedAt = java.time.Instant.now();
+        peer.updatedAt = peer.pskRotatedAt;
+        peer.persist();
+        if (peer.enabled) {
+            try {
+                setOnHub(peer, peer.publicKey, psk);
+            } catch (ProxyUnavailableException e) {
+                LOG.warnf("enforcement unavailable during pre-shared key change for peer %s — persisted, not enforced: %s",
+                        peer.id, e.getMessage());
+                enforcement.markUnavailable(e.getMessage());
+            }
+        }
+        return PeerDto.Response.from(peer);
+    }
+
     @Transactional
     public PeerDto.Response rotatePublicKey(String peerId, String newPublicKey) {
         Peer peer = Peer.findById(peerId);
@@ -536,13 +580,19 @@ public class PeerService {
         String oldKey = peer.publicKey;
         peer.publicKey = newPublicKey;
         peer.privateKeyPem = null;
-        peer.updatedAt = java.time.Instant.now();
+        // A new key pair gets a new pre-shared key with it: the device is being
+        // set up again anyway, and the hub must not keep the old one beside a key
+        // that never knew it. The device reads it from "My access".
+        String newPsk = wg.genPsk();
+        peer.presharedKey = newPsk;
+        peer.pskRotatedAt = java.time.Instant.now();
+        peer.updatedAt = peer.pskRotatedAt;
         peer.persist();
 
         try {
             wg.removePeer(wgInterface, oldKey);
             if (peer.enabled) {
-                setOnHub(peer, peer.publicKey, null);
+                setOnHub(peer, peer.publicKey, newPsk);
             }
         } catch (RuntimeException e) {
             LOG.errorf(e, "wg key rotation failed for peer %s", peer.id);
@@ -577,14 +627,16 @@ public class PeerService {
             peer.privateKeyPem = encSvc.encrypt(kp.privateKey());
         }
         peer.keyRotatedAt = java.time.Instant.now();
+        // The device is set up from scratch, so it gets a fresh pre-shared key too —
+        // also one that had none, which is how an old device without one catches up.
+        peer.presharedKey = wg.genPsk();
+        peer.pskRotatedAt = peer.keyRotatedAt;
         peer.updatedAt = peer.keyRotatedAt;
         peer.persist();
 
         try {
             wg.removePeer(wgInterface, oldKey);
             if (peer.enabled) {
-                // Unlike rotatePublicKey, pass the peer's existing PSK through —
-                // removing+re-adding the wg entry must not silently drop it.
                 setOnHub(peer, peer.publicKey, peer.presharedKey);
             }
         } catch (ProxyUnavailableException e) {
@@ -596,6 +648,8 @@ public class PeerService {
             // now; the reconciler pushes it once the proxy is back.
             LOG.warnf("enforcement unavailable during admin key rotation for peer %s — persisted, not enforced: %s", peer.id, e.getMessage());
             enforcement.markUnavailable(e.getMessage());
+            // the old key may still be on the interface: owed a removal
+            pendingRemovals.record(oldKey);
         } catch (RuntimeException e) {
             LOG.errorf(e, "wg admin key rotation failed for peer %s", peer.id);
             throw new WebApplicationException("could not rotate key on wg: " + e.getMessage(), 500);
@@ -621,8 +675,10 @@ public class PeerService {
         } catch (ProxyUnavailableException e) {
             LOG.warnf("enforcement unavailable during delete removePeer for %s — deleting DB row anyway: %s", peerId, e.getMessage());
             enforcement.markUnavailable(e.getMessage());
+            pendingRemovals.record(peer.publicKey);
         } catch (RuntimeException e) {
             LOG.warnf("wg.removePeer failed for %s; deleting DB row anyway: %s", peerId, e.getMessage());
+            pendingRemovals.record(peer.publicKey);
         }
         peer.delete();
     }
@@ -755,6 +811,7 @@ public class PeerService {
 
     @Transactional
     public int repushEnabledPeers() {
+        pendingRemovals.retryAll();
         int pushed = 0;
         for (Peer peer : Peer.<Peer>list(Peer.ON_THIS_HUB, true)) {
             try {

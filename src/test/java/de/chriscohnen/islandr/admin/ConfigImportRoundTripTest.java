@@ -647,7 +647,7 @@ class ConfigImportRoundTripTest {
         });
 
         ConfigExportDto.Export exported =
-                QuarkusTransaction.requiringNew().call(() -> configService.export(false));
+                QuarkusTransaction.requiringNew().call(() -> configService.export(true));
 
         assertThat(exported.oidcCustomProviders())
                 .filteredOn(p -> providerId.equals(p.id()))

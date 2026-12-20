@@ -81,6 +81,7 @@ export default defineComponent({
       // secret view (after create or reshow)
       secret: null,
       secretIsReshow: false,
+      secretNote: null, // "psk_new" | "psk_rotated": what to tell the owner next to the configuration
       copiedCommand: null, // "<port id>:<ssh|sftp>" while its "Kopiert" shows
       copyState: "idle",
       // rotate form
@@ -398,8 +399,14 @@ export default defineComponent({
       window.open(this.httpLinkUrl(resource, port, link, true), "_blank", "noopener,noreferrer");
     },
 
+    // "All ports" (0) and ranges have no single address to open, so they are a plain chip.
     isWebPort(port) {
-      return port.protocol === "HTTP" || port.protocol === "HTTPS";
+      return (port.protocol === "HTTP" || port.protocol === "HTTPS") && port.port > 0 && !port.portEnd;
+    },
+
+    portLabel(port) {
+      if (!port.port) return t("resources.port_all");
+      return port.portEnd ? port.port + "–" + port.portEnd : String(port.port);
     },
 
     isRdpPort(port) {
@@ -635,6 +642,21 @@ export default defineComponent({
       }
     },
 
+    async addPsk(peer) {
+      this.error = null;
+      try {
+        const res = await fetch("/api/v1/peers/mine/" + peer.id + "/preshared-key", { method: "POST" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        this.secret = await res.json();
+        this.secretIsReshow = true;
+        this.secretNote = "psk_new";
+        this.modalMode = "secret";
+        await this.load();
+      } catch (e) {
+        this.error = t("myaccess.error_psk", { error: e.message });
+      }
+    },
+
     openRotate(peer) {
       this.rotatePeer = peer;
       this.rotateKey = "";
@@ -713,8 +735,13 @@ export default defineComponent({
           const body = await res.text();
           throw new Error("HTTP " + res.status + (body ? " — " + body.slice(0, 400) : ""));
         }
+        const rotatedId = this.rotatePeer.id;
         await this.load();
         this.closeModal();
+        // The new key pair comes with a new pre-shared key: show the configuration
+        // that holds it, so the device can be set up in one go.
+        await this.openReshow(rotatedId);
+        this.secretNote = "psk_rotated";
       } catch (e) {
         this.formError = t("myaccess.error_rotate", { error: e.message });
       } finally {
@@ -725,6 +752,7 @@ export default defineComponent({
     closeModal() {
       this.modalMode = null;
       this.secret = null;
+      this.secretNote = null;
       this.rotatePeer = null;
       this.rotateKey = "";
       this.editPeer = null;
@@ -1274,6 +1302,12 @@ export default defineComponent({
               <Icon :name="p.deviceType && p.deviceType !== 'other' ? p.deviceType : 'peers'" :size="15" :title="{ laptop: t('peers.dev_laptop'), desktop: t('peers.dev_desktop'), mobile: t('peers.dev_mobile'), tablet: t('peers.dev_tablet'), server: t('peers.dev_server'), other: t('peers.dev_other') }[p.deviceType] || t('peers.dev_other')" />
               {{ p.name }}
             </span>
+            <!-- Under the name, not among the buttons: with six actions the row wrapped. -->
+            <div v-if="p.enabled && !p.hasPresharedKey" style="margin-top: var(--space-1)">
+              <span class="badge badge-warning" :title="t('myaccess.psk_missing_hint')">
+                <Icon name="key" :size="12" />{{ t('myaccess.psk_missing') }}
+              </span>
+            </div>
             <!-- myaccess-stale-config-hint: this device's .conf predates networks it should reach -->
             <div v-if="p.configStale && p.enabled" style="margin-top: var(--space-1)">
               <button type="button" class="btn btn-ghost btn-sm" style="padding-left: 0" @click="openReshow(p.id)">
@@ -1300,6 +1334,7 @@ export default defineComponent({
             <span v-if="p.activeShareCount > 0" class="badge badge-info" style="margin-right: var(--space-2)">
               <Icon name="link" :size="12" />{{ t('myaccess.share_count', { n: p.activeShareCount }) }}
             </span>
+            <button v-if="!viewAsUserId && !p.hasPresharedKey" class="btn btn-ghost btn-sm" @click="addPsk(p)"><Icon name="key" :size="13" />{{ t('myaccess.btn_add_psk') }}</button>
             <button class="btn btn-ghost btn-sm" @click="openReshow(p.id)"><Icon name="qr-code" :size="13" />{{ t('myaccess.btn_qr') }}</button>
             <button v-if="!viewAsUserId" class="btn btn-ghost btn-sm" @click="openEdit(p)"><Icon name="edit" :size="13" />{{ t('myaccess.btn_edit') }}</button>
             <button v-if="!viewAsUserId" class="btn btn-ghost btn-sm" @click="openRotate(p)"><Icon name="rotate" :size="13" />{{ t('myaccess.btn_rotate') }}</button>
@@ -1413,7 +1448,8 @@ export default defineComponent({
                         :aria-label="t('myaccess.rsv_duration')">
                   <option v-for="d in durationChoices(p)" :key="d" :value="d">{{ durationLabel(d) }}</option>
                 </select>
-                <button class="btn btn-primary btn-sm" :disabled="rsvBusy === p.id"
+                <button class="btn btn-primary btn-sm" :disabled="rsvBusy === p.id || !!viewAsUserId"
+                        :title="viewAsUserId ? t('myaccess.rsv_preview_disabled') : null"
                         @click="requestReservation(p)">{{ t('myaccess.rsv_request') }}</button>
               </template>
               <span v-if="rsvError[p.id]" style="font-size:var(--text-xs);color:var(--danger)">{{ rsvError[p.id] }}</span>
@@ -1502,7 +1538,7 @@ export default defineComponent({
                     <line x1="5" x2="13" y1="16" y2="16"/>
                     <line x1="9" x2="9" y1="12" y2="16"/>
                     <!-- eye badge (bottom-right) -->
-                    <circle cx="17" cy="15" r="4" fill="var(--vnc-accent,#7C6AF7)" stroke="none"/>
+                    <circle cx="17" cy="15" r="4" fill="var(--vnc-accent, var(--info-fg))" stroke="none"/>
                     <ellipse cx="17" cy="15" rx="2.2" ry="1.4" stroke="white" stroke-width="1.2" fill="none"/>
                     <circle cx="17" cy="15" r="0.7" fill="white" stroke="none"/>
                   </svg>
@@ -1578,7 +1614,7 @@ export default defineComponent({
                   <span>{{ p.label || t('myaccess.print_action') }}</span>
                 </a>
                 <span v-else class="myaccess-port-chip">
-                  <span class="mono">{{ p.port }}/{{ p.transport }}</span>
+                  <span class="mono">{{ portLabel(p) }}/{{ p.transport }}</span>
                   <span>{{ p.protocol }}</span>
                   <span v-if="p.label" style="color:var(--fg3)">{{ p.label }}</span>
                 </span>
@@ -1682,7 +1718,7 @@ export default defineComponent({
            phone at all, which the brief rules out and which has already been
            fixed twice in this codebase. -->
       <p class="myaccess-project-note">
-        <a href="https://islandr-gateway.net" target="_blank" rel="noopener"
+        <a href="https://github.com/chriscohnen/islandr" target="_blank" rel="noopener"
            class="myaccess-project-link">{{ t('myaccess.project_name') }}</a>
         <span aria-hidden="true"> · </span>{{ t('myaccess.project_license') }}
         <span aria-hidden="true"> · </span>{{ t('common.copyright') }}
@@ -1929,6 +1965,10 @@ export default defineComponent({
             <div>
               {{ t('myaccess.reshow_no_key_a') }}<code>PrivateKey</code>{{ t('myaccess.reshow_no_key_b') }}
             </div>
+          </div>
+
+          <div v-if="secretNote" class="callout callout-info">
+            <div>{{ t('myaccess.' + secretNote) }}</div>
           </div>
 
           <div class="secret-block" :class="{ 'secret-block-no-qr': !secret.qrPngBase64 }">

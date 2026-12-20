@@ -43,6 +43,7 @@ public class MicrosoftConfigCheck {
     public static final String SKIPPED = "skipped";
 
     @Inject HttpFetcher http;
+    @Inject ClientAuth clientAuth;
 
     /**
      * @param field   the configuration field this check settles
@@ -126,6 +127,10 @@ public class MicrosoftConfigCheck {
             checks.add(new Check("clientSecret", SKIPPED, null, "Not checked — the tenant has to resolve first."));
             return;
         }
+        if (ClientAuth.usesCertificate(p)) {
+            checkCertificate(p, checks);
+            return;
+        }
         if (isBlank(p.clientSecret)) {
             checks.add(new Check("clientSecret", FAILED, null, "No client secret configured."));
             return;
@@ -160,6 +165,47 @@ public class MicrosoftConfigCheck {
             case "AADSTS7000112" -> "The application is disabled in Entra.";
             default -> "Microsoft rejected the secret" + (code == null ? "" : " (" + code + ")") + ".";
         }));
+    }
+
+    // -- certificate ----------------------------------------------------------
+
+    /** The same token request as the secret check, signed with the hub's certificate instead. */
+    private void checkCertificate(OidcProvider p, List<Check> checks) {
+        checks.add(certificateCheck(p, false));
+    }
+
+    /**
+     * Asks Microsoft whether it accepts the certificate: the one in use, or with {@code next} the
+     * prepared replacement, so an admin can confirm it is uploaded before switching to it.
+     */
+    public Check certificateCheck(OidcProvider p, boolean next) {
+        String token = "https://login.microsoftonline.com/" + enc(p.tenantId.trim()) + "/oauth2/v2.0/token";
+        java.util.Map<String, String> form = new java.util.LinkedHashMap<>();
+        form.put("grant_type", "client_credentials");
+        form.put("client_id", p.clientId == null ? "" : p.clientId.trim());
+        String body;
+        try {
+            form.putAll(next ? clientAuth.fieldsForNext(p, token) : clientAuth.fieldsForActive(p, token));
+            form.put("scope", "https://graph.microsoft.com/.default");
+            HttpFetcher.Response r = http.postForm(token, form, Map.of());
+            if (r.status() == 200) return new Check("certificate", OK, null, "Certificate accepted.");
+            body = r.text();
+        } catch (IllegalStateException e) {
+            return new Check("certificate", FAILED, null, e.getMessage());
+        } catch (Exception e) {
+            return new Check("certificate", SKIPPED, null, "Could not reach Microsoft: " + e.getMessage());
+        }
+        String code = codeIn(body);
+        return new Check("certificate", FAILED, code, switch (code == null ? "" : code) {
+            case "AADSTS700027" -> "Microsoft does not have this certificate on the application. Download it "
+                    + "here and upload it in Entra under Certificates & secrets, then Certificates.";
+            case "AADSTS700024" -> "Microsoft says the signed request is outside its validity window. "
+                    + "Check the clock of this hub.";
+            case "AADSTS700016" -> "Microsoft does not know this application — the client ID is wrong, "
+                    + "so the certificate could not be checked.";
+            case "AADSTS7000112" -> "The application is disabled in Entra.";
+            default -> "Microsoft rejected the certificate" + (code == null ? "" : " (" + code + ")") + ".";
+        });
     }
 
     // -- redirect uri ---------------------------------------------------------

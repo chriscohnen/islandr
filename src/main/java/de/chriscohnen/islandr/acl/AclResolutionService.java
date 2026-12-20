@@ -684,6 +684,15 @@ public class AclResolutionService {
         if (wantsFqdn) return fqdn;
         if (namesOn && !ResourcePort.LINK_HOST_IP.equals(linkChoice) && (linkChoice != null || namesDefault)) {
             List<String> names = namesByResource.computeIfAbsent(rid, dns::resourceNames);
+            int dot = linkChoice == null ? -1 : linkChoice.indexOf('.');
+            if (dot > 0) {
+                // link-host-wildcard: "auth.nas" → "auth." + the resolver's name for "nas"
+                String base = linkChoice.substring(dot + 1);
+                for (String n : names) {
+                    if (n.startsWith(base + ".")) return linkChoice.substring(0, dot) + "." + n;
+                }
+                return names.isEmpty() ? null : names.get(0);
+            }
             return names.stream()
                     .filter(n -> linkChoice != null && n.startsWith(linkChoice + "."))
                     .findFirst()

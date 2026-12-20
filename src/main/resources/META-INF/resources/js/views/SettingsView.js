@@ -48,6 +48,14 @@ export default defineComponent({
       edgeHubsErrorIsKey: true, // true: edgeHubsError is an i18n key, false: a raw network error
       // egress-via-hub: WAN interface override, own endpoint like edge hubs.
       wanInterface: "",
+      auditRetentionDays: 0,
+      pskByDefault: true,
+      peersWithoutPsk: 0,
+      pskSaving: false,
+      pskError: null,
+      auditRetentionSaving: false,
+      auditRetentionSaved: false,
+      auditRetentionError: null,
       wanInterfaceDetected: null,
       wanSaving: false,
       wanError: null,
@@ -58,6 +66,7 @@ export default defineComponent({
       // Security keys for the local recovery admin (ADR-0028, issue #67).
       webauthnCredentials: [],
       webauthnHostSupportsKeys: true,
+      webauthnCanRegister: true,
       webauthnLabel: "",
       webauthnRegistering: false,
       webauthnError: null,
@@ -121,6 +130,7 @@ export default defineComponent({
       meta: { updatedAt: null, updatedBy: null, setupComplete: false },
       lang: locale.current,
       configIncludePrivateKeys: false,
+      configIncludePsk: true,
       configExporting: false,
       configExportError: null,
       configImportData: null,
@@ -351,6 +361,64 @@ export default defineComponent({
       }
     },
 
+    // Saves at once, like togglePortalLinks: a switch, not part of a form.
+    async togglePskDefault(on) {
+      this.pskSaving = true;
+      this.pskError = null;
+      try {
+        const res = await fetch("/api/v1/settings/psk-default", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pskByDefault: on }),
+        });
+        if (!res.ok) {
+          this.pskError = t("settings.psk_failed");
+          return;
+        }
+        const s = await res.json();
+        this.pskByDefault = s.pskByDefault !== false;
+        this.peersWithoutPsk = s.peersWithoutPsk || 0;
+      } catch (e) {
+        this.pskError = String(e);
+      } finally {
+        this.pskSaving = false;
+      }
+    },
+
+    async saveAuditRetention() {
+      this.auditRetentionSaving = true;
+      this.auditRetentionError = null;
+      this.auditRetentionSaved = false;
+      try {
+        const days = Number(this.auditRetentionDays) || 0;
+        const put = (confirm) => fetch("/api/v1/settings/audit-retention", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ days, confirm }),
+        });
+        let res = await put(false);
+        if (res.status === 409) {
+          // Entries past the window are removed at once and cannot come back.
+          const info = await res.json();
+          if (!await confirmDialog(t("settings.audit_retention_confirm", { n: info.wouldDelete, days }))) return;
+          res = await put(true);
+        }
+        if (!res.ok) {
+          this.auditRetentionError = res.status === 400 ? t("settings.audit_retention_invalid") : t("settings.audit_retention_failed");
+          return;
+        }
+        const s = await res.json();
+        this.auditRetentionDays = s.auditRetentionDays || 0;
+        this.pskByDefault = s.pskByDefault !== false;
+        this.peersWithoutPsk = s.peersWithoutPsk || 0;
+        this.auditRetentionSaved = true;
+      } catch (e) {
+        this.auditRetentionError = String(e);
+      } finally {
+        this.auditRetentionSaving = false;
+      }
+    },
+
     async saveWanInterface() {
       this.wanSaving = true;
       this.wanError = null;
@@ -368,6 +436,9 @@ export default defineComponent({
         const s = await res.json();
         this.wanInterface = s.wanInterface || "";
         this.wanInterfaceDetected = s.wanInterfaceDetected || null;
+        this.auditRetentionDays = s.auditRetentionDays || 0;
+        this.pskByDefault = s.pskByDefault !== false;
+        this.peersWithoutPsk = s.peersWithoutPsk || 0;
         this.wanSaved = true;
       } catch (e) {
         this.wanError = String(e);
@@ -408,6 +479,9 @@ export default defineComponent({
         this.wgInterface = s.wgInterface || "wg0";
         this.wanInterface = s.wanInterface || "";
         this.wanInterfaceDetected = s.wanInterfaceDetected || null;
+        this.auditRetentionDays = s.auditRetentionDays || 0;
+        this.pskByDefault = s.pskByDefault !== false;
+        this.peersWithoutPsk = s.peersWithoutPsk || 0;
         this.form = {
           wgSubnet: s.wgSubnet || "",
           wgSubnet6: s.wgSubnet6 || "",
@@ -944,7 +1018,10 @@ export default defineComponent({
         // register call itself still fails with a clear message if the host
         // genuinely can't carry a credential; this only skips a redundant
         // client-side "no" the server would say anyway.
-        if (avail) this.webauthnHostSupportsKeys = avail.hostSupportsKeys;
+        if (avail) {
+          this.webauthnHostSupportsKeys = avail.hostSupportsKeys;
+          this.webauthnCanRegister = avail.canRegister;
+        }
       } catch {
         // Non-fatal — the rest of Settings works without this card.
       }
@@ -1013,7 +1090,7 @@ export default defineComponent({
       this.configExporting = true;
       this.configExportError = null;
       try {
-        const url = "/api/v1/admin/config/export" + (this.configIncludePrivateKeys ? "?includePrivateKeys=true" : "");
+        const url = "/api/v1/admin/config/export" + (this.configIncludePrivateKeys ? "?includePrivateKeys=true" : (this.configIncludePsk ? "" : "?includePresharedKeys=false"));
         const res = await fetch(url);
         if (!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
@@ -1547,6 +1624,44 @@ export default defineComponent({
           <div v-if="wanError" class="callout callout-warning" style="margin-top: var(--space-2)">{{ wanError }}</div>
         </form>
       </div>
+      <!-- psk-default-on: pre-shared keys for new devices, and the ones still without. -->
+      <div class="card card-pad">
+        <h2 style="margin: 0 0 var(--space-4); font-size: var(--text-md); font-weight: 600; color: var(--fg1)">{{ t('settings.psk_title') }}</h2>
+        <p style="margin: 0 0 var(--space-3); color: var(--fg2); font-size: var(--text-sm)">{{ t('settings.psk_intro') }}</p>
+        <label style="display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; user-select: none; font-family: var(--font-sans); font-size: var(--text-sm); color: var(--fg1); font-weight: 500; text-transform: none; letter-spacing: 0">
+          <input id="pskByDefault" type="checkbox" :checked="pskByDefault" :disabled="pskSaving"
+                 @change="togglePskDefault($event.target.checked)" style="width: 16px; height: 16px; accent-color: var(--accent); margin: 0" />
+          <span>{{ t('settings.psk_default_label') }}</span>
+        </label>
+        <div class="field-hint" style="margin-top: var(--space-1)">{{ t('settings.psk_default_hint') }}</div>
+        <div v-if="!pskByDefault" class="callout callout-warning" style="margin-top: var(--space-3)">
+          <div>{{ t('settings.psk_off_warn') }}</div>
+        </div>
+        <div v-if="peersWithoutPsk > 0" class="callout callout-warning" style="margin-top: var(--space-3)">
+          <div>
+            {{ t('settings.psk_without', { n: peersWithoutPsk }) }}
+            <router-link to="/peers" style="color: inherit; text-decoration: underline">{{ t('settings.psk_without_link') }}</router-link>
+          </div>
+        </div>
+        <div v-if="pskError" class="callout callout-warning" style="margin-top: var(--space-2)">{{ pskError }}</div>
+      </div>
+      <!-- audit-retention: the only way entries leave the audit log. -->
+      <div class="card card-pad">
+        <h2 style="margin: 0 0 var(--space-4); font-size: var(--text-md); font-weight: 600; color: var(--fg1)">{{ t('settings.audit_retention_title') }}</h2>
+        <form class="field" @submit.prevent="saveAuditRetention">
+          <label for="auditRetentionDays">{{ t('settings.audit_retention_label') }}</label>
+          <div style="display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap">
+            <input id="auditRetentionDays" class="input mono" style="max-width: 8rem" type="number" min="0" max="3650"
+                   v-model.number="auditRetentionDays" @input="auditRetentionSaved = false" />
+            <button type="submit" class="btn btn-secondary" :class="{ 'is-loading': auditRetentionSaving }" :disabled="auditRetentionSaving">
+              {{ t('settings.wan_save') }}
+            </button>
+            <span v-if="auditRetentionSaved" class="muted" style="font-size: var(--text-sm)">{{ t('settings.audit_retention_saved') }}</span>
+          </div>
+          <div class="field-hint">{{ t('settings.audit_retention_hint') }}</div>
+          <div v-if="auditRetentionError" class="callout callout-warning" style="margin-top: var(--space-2)">{{ auditRetentionError }}</div>
+        </form>
+      </div>
 
       </template>
 
@@ -1850,7 +1965,10 @@ export default defineComponent({
           </li>
         </ul>
 
-        <form @submit.prevent="registerWebauthnKey" style="display: flex; gap: var(--space-2); align-items: flex-end; flex-wrap: wrap">
+        <div v-if="!webauthnCanRegister" class="callout callout-info">
+          {{ t('settings.webauthn_recovery_only') }}
+        </div>
+        <form v-else @submit.prevent="registerWebauthnKey" style="display: flex; gap: var(--space-2); align-items: flex-end; flex-wrap: wrap">
           <div class="field" style="margin: 0; flex: 1; min-width: 180px">
             <label for="webauthnLabel">{{ t('settings.webauthn_label_field') }}</label>
             <input id="webauthnLabel" class="input" v-model="webauthnLabel"
@@ -2099,6 +2217,10 @@ export default defineComponent({
         <label style="display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; font-size: var(--text-sm); color: var(--fg1)">
           <input type="checkbox" v-model="configIncludePrivateKeys" style="width: 14px; height: 14px; accent-color: var(--accent); margin: 0" />
           <span>{{ t('settings.config_include_keys') }}</span>
+        </label>
+        <label v-if="!configIncludePrivateKeys" style="display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; font-size: var(--text-sm); color: var(--fg1)">
+          <input type="checkbox" v-model="configIncludePsk" style="width: 14px; height: 14px; accent-color: var(--accent); margin: 0" />
+          <span>{{ t('settings.config_include_psk') }}</span>
         </label>
         <button type="button" class="btn btn-secondary btn-sm" @click="exportConfig" :disabled="configExporting">
           {{ configExporting ? t('settings.config_exporting') : t('settings.config_export_btn') }}

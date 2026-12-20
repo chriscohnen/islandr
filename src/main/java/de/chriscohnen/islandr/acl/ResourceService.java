@@ -65,6 +65,7 @@ public class ResourceService {
         Resource r = Resource.createNew(siteId, req.name().strip(), ip, req.description(), req.type());
         r.dnsName = dnsName;
         r.dnsFlat = dnsName != null && req.dnsFlat();
+        r.dnsWildcard = dnsName != null && req.dnsWildcard();
         r.dnsAliases = aliases;
         r.ip6 = normalizeIp6(req.ip6());
         r.mac = normalizeMac(req.mac());
@@ -98,6 +99,7 @@ public class ResourceService {
         }
         r.dnsName = dnsName;
         r.dnsFlat = dnsFlat;
+        r.dnsWildcard = dnsName != null && req.dnsWildcard();
         // update in place: Hibernate tracks the managed collection
         r.ip6 = normalizeIp6(req.ip6());
         r.dnsAliases.clear();
@@ -302,9 +304,21 @@ public class ResourceService {
         if (v.equals(ResourcePort.LINK_HOST_IP)) return v;
         if (v.equals(ResourcePort.LINK_HOST_FQDN) && r.linkFqdn != null) return v;
         if (v.equals(r.dnsName) || r.dnsAliases.contains(v)) return v;
+        if (isWildcardSubdomain(r, v)) return v;
         throw new WebApplicationException(
                 Response.status(Response.Status.BAD_REQUEST)
                         .entity("linkHost must be 'ip' or one of the resource's DNS names").build());
+    }
+
+    /** link-host-wildcard: "auth.nas" — one DNS label under the resource's main name or an alias,
+     *  only while the resolver answers one level below it (dnsWildcard). */
+    static boolean isWildcardSubdomain(Resource r, String v) {
+        if (!r.dnsWildcard || r.dnsName == null) return false;
+        int dot = v.indexOf('.');
+        if (dot < 1) return false;
+        String sub = v.substring(0, dot), base = v.substring(dot + 1);
+        return sub.matches("[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+                && (base.equals(r.dnsName) || r.dnsAliases.contains(base));
     }
 
     private static void applyReservationConfig(ResourcePort p, ResourceDto.PortRequest req) {

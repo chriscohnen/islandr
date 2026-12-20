@@ -101,6 +101,62 @@ public final class SelfSignedCert {
                 notAfter);
     }
 
+    private static final String OID_RSA_WITH_SHA256 = "1.2.840.113549.1.1.11";
+
+    /** Smallest RSA key {@link #generateRsa} accepts; Microsoft recommends 2048. */
+    private static final int MIN_RSA_BITS = 2048;
+
+    /**
+     * A self-signed RSA certificate for signing client assertions towards Microsoft
+     * Entra ID, which accepts RSA only (the EC certificate above is for browsers).
+     * Only the certificate leaves the hub; the key stays in {@link Material#keyPem()}.
+     * No extensions: Entra reads the public key and the thumbprint, nothing else.
+     *
+     * @param commonName subject and issuer CN, what the Entra portal shows as the name
+     * @param bits       RSA modulus size, at least 2048
+     * @param validityDays how long it is good for
+     */
+    public static Material generateRsa(String commonName, int bits, int validityDays) throws Exception {
+        if (commonName == null || commonName.isBlank()) {
+            throw new IllegalArgumentException("a certificate needs a name");
+        }
+        if (bits < MIN_RSA_BITS) {
+            throw new IllegalArgumentException("an RSA key needs at least " + MIN_RSA_BITS + " bits");
+        }
+        KeyPairGenerator gen = KeyPairGenerator.getInstance("RSA");
+        gen.initialize(bits, new SecureRandom());
+        KeyPair keyPair = gen.generateKeyPair();
+
+        Instant notBefore = Instant.now().minus(BACKDATE.hours(), ChronoUnit.HOURS);
+        Instant notAfter = notBefore.plus(validityDays, ChronoUnit.DAYS);
+
+        byte[] signatureAlg = Der.sequence(Der.oid(OID_RSA_WITH_SHA256), Der.tagged(0x05, new byte[0]));
+        byte[] name = Der.sequence(
+                Der.set(Der.sequence(Der.oid(OID_COMMON_NAME), Der.utf8String(commonName.trim()))));
+        byte[] serialBytes = new byte[16];
+        new SecureRandom().nextBytes(serialBytes);
+
+        byte[] tbs = Der.sequence(
+                Der.contextConstructed(0, Der.integer(2)),
+                Der.integer(new BigInteger(1, serialBytes).toByteArray()),
+                signatureAlg,
+                name,
+                Der.sequence(Der.utcTime(notBefore), Der.utcTime(notAfter)),
+                name,
+                keyPair.getPublic().getEncoded());
+
+        Signature signer = Signature.getInstance("SHA256withRSA");
+        signer.initSign(keyPair.getPrivate());
+        signer.update(tbs);
+        byte[] cert = Der.sequence(tbs, signatureAlg, Der.bitString(signer.sign()));
+
+        return new Material(
+                pem("CERTIFICATE", cert),
+                pem("PRIVATE KEY", keyPair.getPrivate().getEncoded()),
+                fingerprint(cert),
+                notAfter);
+    }
+
     /** SHA-256 over the DER certificate, as colon-separated uppercase hex —
      *  the form every browser and {@code openssl x509 -fingerprint} shows, so
      *  the two can be compared character by character without conversion. */

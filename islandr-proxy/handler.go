@@ -123,6 +123,14 @@ func (h *Handler) dispatch(req Request) Response {
 			return fail("nft_reload failed: " + err.Error())
 		}
 		return ok()
+	case "nft_list_ruleset":
+		// Read-only, fixed arguments: lets the app see other firewalls' forward
+		// chains (ufw, Docker) without being able to change anything.
+		out, err := h.exec.Run("nft", []string{"-j", "list", "ruleset"}, nil, true)
+		if err != nil {
+			return fail("nft_list_ruleset failed: " + err.Error())
+		}
+		return Response{Ok: true, Dump: out}
 	case "net_availability":
 		return Response{Ok: true,
 			Ping:      commandExists("ping"),

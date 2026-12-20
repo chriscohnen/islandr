@@ -31,11 +31,12 @@ public class FirewallResource {
 
     @Inject RulesetService rulesets;
     @Inject SettingsService settings;
+    @Inject ForeignForwardCheck foreign;
 
     @GET
     public FirewallDto.Response get(@Context ContainerRequestContext ctx) {
         Auth.requireAdmin(ctx);
-        return FirewallDto.Response.from(FirewallState.get(), settings.get().firewallDryRun);
+        return FirewallDto.Response.from(FirewallState.get(), settings.get().firewallDryRun, foreign.last());
     }
 
     @POST
@@ -44,6 +45,6 @@ public class FirewallResource {
     public FirewallDto.Response resync(@Context ContainerRequestContext ctx) {
         AuthContext a = Auth.requireAdmin(ctx);
         FirewallState state = rulesets.recomputeAndApply(a.principal());
-        return FirewallDto.Response.from(state, settings.get().firewallDryRun);
+        return FirewallDto.Response.from(state, settings.get().firewallDryRun, foreign.last());
     }
 }

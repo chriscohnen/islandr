@@ -622,7 +622,12 @@ components:
           nullable: true
           enum: [laptop, desktop, mobile, tablet, server, other]
         mtu: { type: integer, nullable: true, minimum: 576, maximum: 65535 }
-        generatePresharedKey: { type: boolean, default: false }
+        generatePresharedKey:
+          type: boolean
+          nullable: true
+          description: >-
+            Generate a pre-shared key for the device. Omitted or null: yes (the default).
+            false creates the device without one.
 
     PeerCreateResponse:
       type: object
@@ -693,6 +698,7 @@ components:
         ip6: { type: string, nullable: true, description: Optional second, IPv6 address (dual stack). }
         dnsName: { type: string, nullable: true }
         dnsFlat: { type: boolean }
+        dnsWildcard: { type: boolean, description: 'Also answer one label below dnsName and each alias, "*.<name>".' }
         dnsAliases:
           type: array
           description: Further DNS names of the same resource (same IP and scope as dnsName).

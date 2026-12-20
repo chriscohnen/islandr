@@ -66,7 +66,21 @@ class MicrosoftConfigCheckTest {
     private MicrosoftConfigCheck checkWith(Fetcher f) {
         MicrosoftConfigCheck c = new MicrosoftConfigCheck();
         c.http = f;
+        c.clientAuth = new ClientAuth();
+        c.clientAuth.encryption = new de.chriscohnen.islandr.crypto.EncryptionService();
         return c;
+    }
+
+    /** A provider that signs in with a certificate and has no client secret at all. */
+    private static OidcProvider certificateProvider() throws Exception {
+        de.chriscohnen.islandr.tls.SelfSignedCert.Material m =
+                de.chriscohnen.islandr.tls.SelfSignedCert.generateRsa("Islandr hub", 2048, 30);
+        OidcProvider p = provider();
+        p.clientSecret = null;
+        p.authMethod = OidcProvider.AUTH_CERTIFICATE;
+        p.certPem = m.certPem();
+        p.certKeyPem = m.keyPem();
+        return p;
     }
 
     private static MicrosoftConfigCheck.Check field(MicrosoftConfigCheck.Report r, String name) {
@@ -84,6 +98,43 @@ class MicrosoftConfigCheckTest {
         assertThat(r.checks()).extracting(MicrosoftConfigCheck.Check::status)
                 .containsOnly(MicrosoftConfigCheck.OK);
         assertThat(r.redirectUri()).isEqualTo(REDIRECT);
+    }
+
+    @Test
+    void aCertificateNeedsNoSecret_andIsReportedUnderItsOwnField() throws Exception {
+        Fetcher f = new Fetcher();
+        f.onGet = url -> ok("{}");
+        f.onPost = url -> ok("{\"access_token\":\"x\"}");
+
+        MicrosoftConfigCheck.Report r = checkWith(f).run(certificateProvider(), REDIRECT);
+
+        assertThat(r.ok()).isTrue();
+        assertThat(field(r, "certificate").status()).isEqualTo(MicrosoftConfigCheck.OK);
+        assertThat(r.checks()).extracting(MicrosoftConfigCheck.Check::field).doesNotContain("clientSecret");
+    }
+
+    @Test
+    void aCertificateEntraDoesNotKnow_saysToUploadIt() throws Exception {
+        Fetcher f = new Fetcher();
+        f.onGet = url -> ok("{}");
+        f.onPost = url -> fail(401, "{\"error\":\"invalid_client\",\"error_description\":\"AADSTS700027: x\"}");
+
+        MicrosoftConfigCheck.Check c = field(checkWith(f).run(certificateProvider(), REDIRECT), "certificate");
+
+        assertThat(c.status()).isEqualTo(MicrosoftConfigCheck.FAILED);
+        assertThat(c.code()).isEqualTo("AADSTS700027");
+        assertThat(c.message()).contains("upload");
+    }
+
+    @Test
+    void aSignedRequestOutsideItsWindow_pointsAtTheHubsClock() throws Exception {
+        Fetcher f = new Fetcher();
+        f.onGet = url -> ok("{}");
+        f.onPost = url -> fail(401, "{\"error\":\"invalid_client\",\"error_description\":\"AADSTS700024: x\"}");
+
+        MicrosoftConfigCheck.Check c = field(checkWith(f).run(certificateProvider(), REDIRECT), "certificate");
+
+        assertThat(c.message()).containsIgnoringCase("clock");
     }
 
     /** A tenant that does not resolve blames the tenant and nothing else. */

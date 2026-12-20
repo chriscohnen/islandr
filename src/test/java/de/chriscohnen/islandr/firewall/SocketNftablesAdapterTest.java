@@ -79,6 +79,25 @@ class SocketNftablesAdapterTest {
     }
 
     @Test
+    void listRuleset_sendsNftListRulesetOp_andReturnsTheDump(@TempDir Path dir) throws IOException {
+        Path socket = dir.resolve("p.sock");
+        server = FakeProxyServer.replyingWith("{\"ok\":true,\"dump\":\"{}\"}", socket);
+        SocketNftablesAdapter adapter = new SocketNftablesAdapter(clientFor(socket), dir.resolve("ruleset.nft"));
+
+        assertThat(adapter.listRuleset()).contains("{}");
+        assertThat(MAPPER.readTree(server.lastRequest()).get("op").asText()).isEqualTo("nft_list_ruleset");
+    }
+
+    @Test
+    void listRuleset_isEmpty_whenAnOlderProxyDoesNotKnowTheOp(@TempDir Path dir) throws IOException {
+        Path socket = dir.resolve("p.sock");
+        server = FakeProxyServer.replyingWith("{\"ok\":false,\"error\":\"unknown op: nft_list_ruleset\"}", socket);
+        SocketNftablesAdapter adapter = new SocketNftablesAdapter(clientFor(socket), dir.resolve("ruleset.nft"));
+
+        assertThat(adapter.listRuleset()).isEmpty();
+    }
+
+    @Test
     void apply_sendsNftReloadOp_andStagesRuleset(@TempDir Path dir) throws IOException {
         Path socket = dir.resolve("p.sock");
         Path ruleset = dir.resolve("ruleset.nft");

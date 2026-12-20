@@ -32,6 +32,7 @@ public class RulesetService {
     @Inject AuditService audit;
     @Inject EnforcementStatus enforcement;
     @Inject BootTableState bootTable;
+    @Inject ForeignForwardCheck foreignForward;
     @Inject de.chriscohnen.islandr.webhook.WebhookDispatcher webhooks;
 
     /**
@@ -53,8 +54,54 @@ public class RulesetService {
                 "system", "Firewall:ruleset", java.util.Map.of());
     }
 
+    /**
+     * One recompute at a time, snapshot included, and until the surrounding transaction has
+     * ended: the snapshot used to be built outside the adapter's own lock, so a slower, older
+     * snapshot could be applied after a newer one and undo it (rev-check-ruleset-race). Holding
+     * the lock to the commit also means the next recompute reads what the previous one wrote.
+     * Reentrant, so a hook fired from inside an apply cannot deadlock on itself; a lock that
+     * cannot be had in {@link #LOCK_WAIT_SECONDS} is skipped with a warning rather than hanging
+     * a request behind a stuck transaction.
+     */
+    private final java.util.concurrent.locks.ReentrantLock recomputeLock = new java.util.concurrent.locks.ReentrantLock();
+    private static final long LOCK_WAIT_SECONDS = 20;
+
+    @Inject jakarta.transaction.TransactionSynchronizationRegistry txRegistry;
+
     @Transactional
     public FirewallState recomputeAndApply(String actor) {
+        boolean locked = false;
+        try {
+            locked = recomputeLock.tryLock(LOCK_WAIT_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        if (!locked) {
+            LOG.warnf("another firewall recompute held the lock for %d s — continuing without it", LOCK_WAIT_SECONDS);
+            return recomputeAndApplyLocked(actor);
+        }
+        boolean handedToTransaction = false;
+        try {
+            if (txRegistry.getTransactionStatus() == jakarta.transaction.Status.STATUS_ACTIVE) {
+                txRegistry.registerInterposedSynchronization(new jakarta.transaction.Synchronization() {
+                    @Override public void beforeCompletion() { }
+                    @Override public void afterCompletion(int status) {
+                        try {
+                            recomputeLock.unlock();
+                        } catch (IllegalMonitorStateException e) {
+                            LOG.warn("recompute lock released from another thread than took it", e);
+                        }
+                    }
+                });
+                handedToTransaction = true;
+            }
+            return recomputeAndApplyLocked(actor);
+        } finally {
+            if (!handedToTransaction) recomputeLock.unlock();
+        }
+    }
+
+    private FirewallState recomputeAndApplyLocked(String actor) {
         RuleBuilder.Snapshot snap = builder.build();
         FirewallState state = FirewallState.get();
         boolean wasFailed = FirewallState.FAILED.equals(state.lastStatus);
@@ -121,6 +168,8 @@ public class RulesetService {
         if (bootTable.needsHandover()) {
             bootTable.record(adapter.removeBootTable());
         }
+        // Read-only look at other firewalls on the forward hook; never throws.
+        foreignForward.refresh();
         state.lastStatus = FirewallState.OK;
         state.lastOkAt = state.lastAttemptAt;
         state.ruleCount = snap.ruleCount();

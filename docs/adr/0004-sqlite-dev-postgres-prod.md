@@ -1,6 +1,6 @@
 # ADR-0004 — SQLite for dev, PostgreSQL for prod
 
-**Status:** Accepted
+**Status:** Superseded by [ADR-0035](0035-sqlite-is-the-only-database.md) (2026-12-19). PostgreSQL was never tested in CI and nobody runs it; SQLite is the only supported database.
 **Date:** 2026-05-30
 **Deciders:** Christian Cohnen
 

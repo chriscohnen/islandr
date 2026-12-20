@@ -26,6 +26,9 @@ public class OidcProvider extends PanacheEntityBase {
     public static final String MICROSOFT = "microsoft";
     public static final String GOOGLE = "google";
 
+    public static final String AUTH_SECRET = "secret";
+    public static final String AUTH_CERTIFICATE = "certificate";
+
     @Id
     @Column(name = "provider_key", nullable = false, length = 32)
     public String providerKey;
@@ -67,6 +70,30 @@ public class OidcProvider extends PanacheEntityBase {
 
     @Column(name = "last_sync_disabled", nullable = false)
     public int lastSyncDisabled;
+
+    /** Microsoft only: how the hub proves itself to Entra ID, {@code secret} or {@code certificate}. */
+    @Column(name = "auth_method", nullable = false, length = 16)
+    public String authMethod = AUTH_SECRET;
+
+    /** The certificate in use and its private key (PKCS#8 PEM, {@code enc$} when an encryption key is set). */
+    @Column(name = "cert_pem", columnDefinition = "TEXT")
+    public String certPem;
+
+    @Column(name = "cert_key_pem", columnDefinition = "TEXT")
+    public String certKeyPem;
+
+    @Column(name = "cert_not_after")
+    public Instant certNotAfter;
+
+    /** The replacement, prepared while the certificate in use still signs in. */
+    @Column(name = "next_cert_pem", columnDefinition = "TEXT")
+    public String nextCertPem;
+
+    @Column(name = "next_cert_key_pem", columnDefinition = "TEXT")
+    public String nextCertKeyPem;
+
+    @Column(name = "next_cert_not_after")
+    public Instant nextCertNotAfter;
 
     @Column(name = "updated_at", nullable = false)
     public Instant updatedAt;

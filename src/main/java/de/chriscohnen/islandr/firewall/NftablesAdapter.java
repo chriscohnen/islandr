@@ -77,6 +77,18 @@ public interface NftablesAdapter {
         return BootTableHandover.UNSUPPORTED;
     }
 
+    /**
+     * The whole kernel ruleset as {@code nft -j list ruleset} prints it, or
+     * empty when this runtime cannot read it (mock, no sudo rule for it).
+     * Read-only; used to notice other firewalls whose forward chain can still
+     * drop what Islandr accepted ({@link ForeignForwardCheck}).
+     *
+     * @throws ProxyUnavailableException when the socket proxy is down
+     */
+    default java.util.Optional<String> listRuleset() {
+        return java.util.Optional.empty();
+    }
+
     /** Tells the adapter to behave as if no apply has ever happened. Used by tests. */
     default void resetForTests() { /* no-op */ }
 }

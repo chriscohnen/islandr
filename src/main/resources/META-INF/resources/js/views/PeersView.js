@@ -34,6 +34,7 @@ export default defineComponent({
       // for the same user does not require re-picking each time).
       createUserId: "",
       filterUserId: "",   // "" = all users
+      search: "",         // free text: name, IP, owner, routed networks, public key
       filterRoadwarrior: false, // peer-roadwarrior-badge: show only currently-traveling devices
       sortKey: "updatedAt",
       sortDir: -1,        // -1 = desc, 1 = asc
@@ -81,6 +82,13 @@ export default defineComponent({
         ? this.peers.filter((p) => p.type !== "site" && p.userId === this.filterUserId)
         : [...this.peers];
       if (this.filterRoadwarrior) list = list.filter((p) => p.isRoadwarrior);
+      const q = this.search.trim().toLowerCase();
+      if (q) {
+        list = list.filter((p) => [
+          p.name, p.assignedIp, p.assignedIpv6, p.siteAllowedCidrs, p.publicKey,
+          p.type === "site" ? "" : this.userNameFor(p.userId),
+        ].some((v) => v && String(v).toLowerCase().includes(q)));
+      }
       const k = this.sortKey;
       const d = this.sortDir;
       list.sort((a, b) => {
@@ -417,10 +425,12 @@ export default defineComponent({
     <div class="page-header">
       <h1>{{ t('peers.title') }}
         <span v-if="peers.length" class="muted" style="font-family: var(--font-mono); font-size: var(--text-md); margin-left: var(--space-3)">
-          {{ visiblePeers.length }}<template v-if="filterUserId"> / {{ peers.length }}</template>
+          {{ visiblePeers.length }}<template v-if="filterUserId || search.trim() || filterRoadwarrior"> / {{ peers.length }}</template>
         </span>
       </h1>
       <div style="display: flex; gap: var(--space-3); align-items: center">
+        <input class="input" type="search" style="height: 32px; width: 240px" v-model="search"
+               :placeholder="t('peers.search_ph')" :aria-label="t('peers.search_ph')" autocomplete="off" />
         <label class="muted" for="filterUser" style="font-family: var(--font-sans); text-transform: none; letter-spacing: 0; font-size: var(--text-sm)">{{ t('peers.for_user') }}</label>
         <select id="filterUser" class="select" style="height: 32px; width: auto; min-width: 180px"
                 v-model="filterUserId"
@@ -501,6 +511,15 @@ export default defineComponent({
               <span class="edge-band" aria-hidden="true">{{ t('peers.hub_badge', { name: edgeHubName(p.edgeHubId) }) }}</span>
             </span>
             {{ p.name }}
+            <!-- No pre-shared key: the only protection against someone who
+                 learns the hub's private key. Active devices only; a disabled
+                 one is off the interface. Under the name, not in the status
+                 cell, which is already two lines tall. Icon + text. -->
+            <div v-if="p.enabled && !p.hasPresharedKey" style="margin-top: 3px">
+              <span class="badge badge-warning" :title="t('peers.psk_missing_hint')">
+                <Icon name="key" :size="11" />{{ t('peers.psk_missing') }}
+              </span>
+            </div>
           </td>
           <td>
             <!-- The icon carries it and the word is the tooltip: this column

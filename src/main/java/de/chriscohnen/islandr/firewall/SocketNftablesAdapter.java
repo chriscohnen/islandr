@@ -69,6 +69,18 @@ public class SocketNftablesAdapter implements NftablesAdapter {
         LOG.infof("nftables reloaded via proxy (%d bytes staged to %s)", rulesetText.length(), rulesetPath);
     }
 
+    @Override
+    public java.util.Optional<String> listRuleset() {
+        ProxyResponse response = client.send(Map.of("op", "nft_list_ruleset"));
+        String dump = response.body().path("dump").asText("");
+        if (!response.ok() || dump.isEmpty()) {
+            // an older proxy answers "unknown op": not readable, not an error
+            LOG.debugf("proxy nft_list_ruleset: %s", response.error());
+            return java.util.Optional.empty();
+        }
+        return java.util.Optional.of(dump);
+    }
+
     /** Write the candidate ruleset to the shared file the proxy reads from. */
     private void stage(String rulesetText) throws IOException {
         Files.writeString(rulesetPath, rulesetText, StandardCharsets.UTF_8);

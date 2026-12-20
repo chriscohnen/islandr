@@ -11,6 +11,7 @@ import de.chriscohnen.islandr.acl.Site;
 import de.chriscohnen.islandr.acl.SiteResourceGrant;
 import de.chriscohnen.islandr.acl.UserResourceGrant;
 import de.chriscohnen.islandr.peer.Peer;
+import de.chriscohnen.islandr.validation.IpLiteral;
 import de.chriscohnen.islandr.peer.PeerSelfShare;
 import de.chriscohnen.islandr.user.User;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -80,6 +81,8 @@ public class RuleBuilder {
 
     @jakarta.inject.Inject WanInterface wan;
 
+    @jakarta.inject.Inject WgMtu wgMtu;
+
     public Snapshot build() {
         // No early return on an empty peer list: direct site grants have no
         // Peer at all and must still render, so the per-peer loop below is
@@ -118,7 +121,15 @@ public class RuleBuilder {
         }
 
         Map<String, Resource> resourceById = new HashMap<>();
-        for (Resource r : Resource.<Resource>listAll()) resourceById.put(r.id, r);
+        for (Resource r : Resource.<Resource>listAll()) {
+            // Anything that is not an IP literal would be written into the ruleset as it stands.
+            // The API refuses it; a restored file or a hand-edited database did not.
+            if (!IpLiteral.isIp(r.ip)) {
+                LOG.warnf("firewall: resource '%s' has an address that is not an IP literal; no rules are written for it", escape(r.name));
+                continue;
+            }
+            resourceById.put(r.id, r);
+        }
 
         // Type grants ("all printers in Homeoffice", ACL type-grants
         // 2026-07-28): expand each into a synthetic all-ports RoleResourceGrant
@@ -149,7 +160,11 @@ public class RuleBuilder {
         }
 
         Map<String, List<UserResourceGrant>> grantsByUser = new HashMap<>();
+        Instant grantsNow = Instant.now();
         for (UserResourceGrant g : UserResourceGrant.<UserResourceGrant>listAll()) {
+            // The 60-second expiry job removes a due grant; a render in between (or after a
+            // failed tick) must not hand the access out again (rev-check-grant-validuntil).
+            if (g.validUntil != null && !g.validUntil.isAfter(grantsNow)) continue;
             grantsByUser.computeIfAbsent(g.userId, k -> new ArrayList<>()).add(g);
         }
         Map<String, Set<String>> portsByUserGrant = new HashMap<>();
@@ -214,7 +229,7 @@ public class RuleBuilder {
                     emitRulesForGrant(peer.name, userName.getOrDefault(peer.userId, "?"), peerIps,
                             g.resourceId, g.allPorts, grantedPortIds,
                             escape(role.name), resourceById, portsByResource, portAccepts, icmpPairs,
-                            gatedPortIds, liveReservationKeys, peer.userId, externalSiteIds);
+                            gatedPortIds, liveReservationKeys, peer.userId, externalSiteIds, rulesByKey, peer.name);
                 }
             }
 
@@ -227,7 +242,7 @@ public class RuleBuilder {
                 emitRulesForGrant(peer.name, userName.getOrDefault(peer.userId, "?"), peerIps,
                         g.resourceId, g.allPorts, grantedPortIds,
                         "(direct)", resourceById, portsByResource, portAccepts, icmpPairs,
-                        gatedPortIds, liveReservationKeys, peer.userId, externalSiteIds);
+                        gatedPortIds, liveReservationKeys, peer.userId, externalSiteIds, rulesByKey, peer.name);
             }
         }
 
@@ -253,7 +268,7 @@ public class RuleBuilder {
             for (Site site : Site.<Site>listAll()) {
                 List<SiteResourceGrant> siteGrants = grantsBySite.getOrDefault(site.id, List.of());
                 if (siteGrants.isEmpty()) continue;
-                List<String> siteCidrs = site.allCidrs();
+                List<String> siteCidrs = cidrsOf(site);
                 for (SiteResourceGrant g : siteGrants) {
                     Set<String> grantedPortIds = g.allPorts ? Set.of() : portsBySiteGrant.getOrDefault(g.id, Set.of());
                     // subjectUserId = null: a site grant has no user behind it
@@ -261,7 +276,7 @@ public class RuleBuilder {
                     // routing a whole subnet in would defeat the capacity limit.
                     emitRulesForGrant(site.name, "(site)", siteCidrs, g.resourceId, g.allPorts, grantedPortIds,
                             "(site-direct)", resourceById, portsByResource, portAccepts, icmpPairs,
-                            gatedPortIds, liveReservationKeys, null, externalSiteIds);
+                            gatedPortIds, liveReservationKeys, null, externalSiteIds, rulesByKey, site.name);
                 }
             }
         }
@@ -309,7 +324,8 @@ public class RuleBuilder {
                     for (Resource res : resourceById.values()) {
                         if (!site.id.equals(res.siteId)) continue;
                         for (ResourcePort rp : portsByResource.getOrDefault(res.id, List.of())) {
-                            if (!reservationBlocksPort(gatedPortIds, liveReservationKeys, peer.userId, rp.id)) continue;
+                            if (!"web-only".equals(rp.rdpAccessMode)
+                                    && !reservationBlocksPort(gatedPortIds, liveReservationKeys, peer.userId, rp.id)) continue;
                             for (String peerIp : peerIpsOf(peer)) {
                                 if (isV6(peerIp) != isV6(res.ip)) continue;
                                 String family = isV6(peerIp) ? "ip6" : "ip";
@@ -348,7 +364,7 @@ public class RuleBuilder {
                         String family = isV6(peerIp) ? "ip6" : "ip";
                         // site-multi-cidr: one rule per address range of the site. A single-range
                         // site keeps its old key, so its ruleset is byte-for-byte what it was.
-                        List<String> ranges = site.allCidrs();
+                        List<String> ranges = cidrsOf(site);
                         for (int ri = 0; ri < ranges.size(); ri++) {
                             String range = ranges.get(ri);
                             if (isV6(peerIp) != isV6(range)) continue;
@@ -425,6 +441,7 @@ public class RuleBuilder {
         sb.append("  chain forward {\n");
         sb.append("    type filter hook forward priority -1; policy drop;\n");
         sb.append('\n');
+        sb.append(mssClampRules());
         sb.append(String.format(
                 "    iifname != \"%s\" oifname != \"%s\" accept comment \"islandr:not-wg-traffic, leave to host\"\n",
                 wgInterface, wgInterface));
@@ -477,7 +494,7 @@ public class RuleBuilder {
         String net6 = tunnelNetwork(s == null ? null : s.wgSubnet6);
         List<String> out = new ArrayList<>();
         for (Site site : external) {
-            for (String range : site.allCidrs()) {
+            for (String range : cidrsOf(site)) {
                 boolean v6 = range.contains(":");
                 String net = v6 ? net6 : net4;
                 if (net == null) continue;
@@ -524,7 +541,7 @@ public class RuleBuilder {
             Map<String, Resource> resourceById, Map<String, List<ResourcePort>> portsByResource,
             Map<String, PortAccept> portAccepts, Set<String> icmpPairs,
             Set<String> gatedPortIds, Set<String> liveReservationKeys, String subjectUserId,
-            Set<String> externalSiteIds) {
+            Set<String> externalSiteIds, Map<String, String> rulesByKey, String subjectName) {
         Resource res = resourceById.get(resourceId);
         if (res == null) return;
         List<ResourcePort> resPorts = portsByResource.getOrDefault(res.id, List.of());
@@ -542,8 +559,22 @@ public class RuleBuilder {
         // has no open port for.
         if (grantedPorts.isEmpty()) return;
 
+        // A wider row ("all ports", a range) would open a port that is protected on this
+        // resource — held back by a reservation, or web-only RDP. The protection filters rows,
+        // not numbers, so each such port gets a narrow drop ahead of the accepts (nftables takes
+        // the first match). Never for a port that is simply not granted: only for a covered one.
+        List<ResourcePort> protectedRows = resPorts.stream()
+                .filter(rp -> "web-only".equals(rp.rdpAccessMode)
+                        || reservationBlocksPort(gatedPortIds, liveReservationKeys, subjectUserId, rp.id))
+                .toList();
+        List<ResourcePort> wideRows = grantedPorts.stream()
+                .filter(rp -> rp.port == 0 || rp.portEnd != null)
+                .filter(rp -> !"web-only".equals(rp.rdpAccessMode))
+                .toList();
+
         for (String peerIp : subjectIps) {
             if (isV6(peerIp) != isV6(res.ip)) continue;
+            emitOverlapDrops(peerIp, res, protectedRows, wideRows, rulesByKey, subjectName);
 
             String family   = isV6(peerIp) ? "ip6" : "ip";
             String peerName = escape(subjectLabel);
@@ -561,6 +592,38 @@ public class RuleBuilder {
                     pa.add(rp);
                 }
                 icmpPairs.add(peerIp + "|" + res.ip + "|" + peerName + "|" + escape(res.name));
+            }
+        }
+    }
+
+    /** True when {@code wide} ("all ports" or a range) also matches a port of {@code narrow} on a shared transport. */
+    private static boolean covers(ResourcePort wide, ResourcePort narrow) {
+        if (wide.id != null && wide.id.equals(narrow.id)) return false;
+        boolean sharedTransport = expandTransport(wide).stream().anyMatch(w ->
+                expandTransport(narrow).stream().anyMatch(n -> n[0].equals(w[0])));
+        if (!sharedTransport) return false;
+        if (wide.port == 0) return true;
+        long nStart = narrow.port == 0 ? 1 : narrow.port;
+        long nEnd = narrow.port == 0 ? 65535 : (narrow.portEnd == null ? narrow.port : narrow.portEnd);
+        long wEnd = wide.portEnd == null ? wide.port : wide.portEnd;
+        return wide.port <= nEnd && nStart <= wEnd;
+    }
+
+    private void emitOverlapDrops(String peerIp, Resource res, List<ResourcePort> protectedRows,
+                                  List<ResourcePort> wideRows, Map<String, String> rulesByKey, String subjectName) {
+        String family = isV6(peerIp) ? "ip6" : "ip";
+        for (ResourcePort pr : protectedRows) {
+            if (pr.port == 0 || wideRows.stream().noneMatch(w -> covers(w, pr))) continue;
+            for (String[] td : expandTransport(pr)) {
+                String dropKey = peerIp + "|overlapdrop|" + res.ip + "|" + td[0] + "|" + pr.port + "|"
+                        + (pr.portEnd == null ? "" : pr.portEnd);
+                if (rulesByKey.containsKey(dropKey)) continue;
+                String reason = "web-only".equals(pr.rdpAccessMode) ? "web-only" : "reservation";
+                String comment = fitComment("islandr:protected-port reason=" + reason + " peer=" + escape(subjectName)
+                        + " resource=" + escape(res.name));
+                rulesByKey.put(dropKey, String.format(
+                        "    iifname \"%s\" %s saddr %s %s daddr %s %s %s drop comment \"%s\"",
+                        wgInterface, family, peerIp, family, res.ip, td[0], td[1], comment));
             }
         }
     }
@@ -624,6 +687,32 @@ public class RuleBuilder {
         }
     }
 
+    /**
+     * mss-clamp: caps the MSS of every TCP SYN that crosses the WireGuard
+     * interface, both directions, to what the tunnel carries — whatever the
+     * destination (partner network, internal resource, full tunnel). They come
+     * <b>before</b> {@code ct state established,related accept}: the SYN-ACK of
+     * a connection a peer opened is already {@code established} to conntrack
+     * and would pass the clamp otherwise. Separate IPv4 and IPv6 rules because
+     * the headers differ by 20 bytes. {@code rt mtu} would not do: towards the
+     * uplink it reports the uplink's MTU.
+     */
+    private String mssClampRules() {
+        int mtu = wgMtu.current();
+        StringBuilder sb = new StringBuilder();
+        for (String[] dir : new String[][] {{"iifname", "in"}, {"oifname", "out"}}) {
+            for (String[] fam : new String[][] {{"ipv4", "4"}, {"ipv6", "6"}}) {
+                int mss = "4".equals(fam[1]) ? WgMtu.mssV4(mtu) : WgMtu.mssV6(mtu);
+                sb.append(String.format(
+                        "    %s \"%s\" meta nfproto %s tcp flags & (syn | rst) == syn "
+                                + "tcp option maxseg size > %d tcp option maxseg size set %d comment \"islandr:mss-clamp %s v%s\"\n",
+                        dir[0], wgInterface, fam[0], mss, mss, dir[1], fam[1]));
+            }
+        }
+        sb.append('\n');
+        return sb.toString();
+    }
+
     private String emptyTable() {
         return BANNER + "\n"
                 + "add table inet islandr\n"
@@ -632,6 +721,7 @@ public class RuleBuilder {
                 + "  chain forward {\n"
                 + "    type filter hook forward priority -1; policy drop;\n"
                 + "\n"
+                + mssClampRules()
                 + String.format(
                         "    iifname != \"%s\" oifname != \"%s\" accept comment \"islandr:not-wg-traffic, leave to host\"\n",
                         wgInterface, wgInterface)
@@ -644,9 +734,18 @@ public class RuleBuilder {
     /** All assigned IPs for a peer: IPv4 always first (if present), IPv6 second (if present). */
     private static List<String> peerIpsOf(Peer peer) {
         List<String> ips = new ArrayList<>(2);
-        if (peer.assignedIp != null && !peer.assignedIp.isBlank()) ips.add(peer.assignedIp);
-        if (peer.assignedIpv6 != null && !peer.assignedIpv6.isBlank()) ips.add(peer.assignedIpv6);
+        if (peer.assignedIp != null && !peer.assignedIp.isBlank() && IpLiteral.isIp(peer.assignedIp)) ips.add(peer.assignedIp);
+        if (peer.assignedIpv6 != null && !peer.assignedIpv6.isBlank() && IpLiteral.isIp(peer.assignedIpv6)) ips.add(peer.assignedIpv6);
         return ips;
+    }
+
+    /** The site's address ranges that are CIDR literals; a malformed one is skipped, not rendered. */
+    private static List<String> cidrsOf(Site site) {
+        List<String> out = new ArrayList<>();
+        for (String c : site.allCidrs()) {
+            if (IpLiteral.isCidr(c)) out.add(c);
+        }
+        return out;
     }
 
     private static boolean isV6(String ip) {
@@ -665,6 +764,8 @@ public class RuleBuilder {
         if ("both".equals(rp.transport)) {
             return java.util.Arrays.asList(new String[]{"tcp", dport}, new String[]{"udp", dport});
         }
+        // The keyword goes into the rule as written; nothing but the two protocols may.
+        if (!"tcp".equals(rp.transport) && !"udp".equals(rp.transport)) return java.util.List.of();
         return java.util.Collections.singletonList(new String[]{rp.transport, dport});
     }
 
@@ -694,7 +795,7 @@ public class RuleBuilder {
         if (subnet == null || subnet.isBlank()) return null;
         try {
             de.chriscohnen.islandr.peer.IpSubnet net = de.chriscohnen.islandr.peer.IpSubnet.parse(subnet);
-            return net.networkAddress() + "/" + net.prefix();
+            return net.networkCidr();
         } catch (IllegalArgumentException e) {
             return null;
         }

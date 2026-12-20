@@ -63,6 +63,7 @@ class PeerScheduleJobTest {
         Site.deleteAll();
         Role.deleteAll();
         Peer.deleteAll();
+        User.delete("email like ?1", "sched-%@example.test");
         AuditLog.deleteAll();
     }
 
@@ -195,5 +196,81 @@ class PeerScheduleJobTest {
 
         String afterText = builder.build().rulesetText();
         assertThat(afterText).doesNotContain("10.8.0.201");
+    }
+
+    // ---- rev-schedule-disabled-user: "gesperrt heißt gesperrt" ----------------------------
+
+    @Transactional
+    User persistUser(boolean enabled, Instant validUntil) {
+        User u = User.createNew("Sched " + UUID.randomUUID().toString().substring(0, 6),
+                "sched-" + UUID.randomUUID() + "@example.test");
+        u.enabled = enabled;
+        u.validUntil = validUntil;
+        u.persist();
+        return u;
+    }
+
+    @Transactional
+    void assignOwner(String peerId, String userId) {
+        Peer p = Peer.findById(peerId);
+        p.userId = userId;
+    }
+
+    /** 08:00:30 local on some day: a window opening at 08:00 has just opened since the previous tick? No —
+     *  08:00:30 is inside it and 08:00:30 minus 60 s is not, which is exactly one open edge. */
+    private static Instant justAfterEightLocal() {
+        return java.time.LocalDate.now().atTime(8, 0, 30).atZone(java.time.ZoneId.systemDefault()).toInstant();
+    }
+
+    @Test
+    void tick_aWindowOpeningDoesNotReconnectADisabledUsersPeer() {
+        User u = persistUser(false, null);
+        Peer p = persistPeer(false, "manual", null);   // how UserAccessService.withdrawPeerAccess leaves it
+        assignOwner(p.id, u.id);
+        persistSchedule(p.id, ALL_DAYS, LocalTime.of(8, 0), LocalTime.of(18, 0));
+
+        job.tick(justAfterEightLocal());
+
+        Peer reloaded = Peer.findById(p.id);
+        assertThat(reloaded.enabled).isFalse();
+        assertThat(reloaded.enabledSource).isEqualTo("manual");
+    }
+
+    @Test
+    void tick_aWindowOpeningDoesNotReconnectAnExpiredUsersPeer() {
+        User u = persistUser(true, Instant.now().minus(1, ChronoUnit.DAYS));
+        Peer p = persistPeer(false, "manual", null);
+        assignOwner(p.id, u.id);
+        persistSchedule(p.id, ALL_DAYS, LocalTime.of(8, 0), LocalTime.of(18, 0));
+
+        job.tick(justAfterEightLocal());
+
+        assertThat(Peer.<Peer>findById(p.id).enabled).isFalse();
+    }
+
+    @Test
+    void tick_scheduleOwnedPeerOfADisabledUserStaysOff() {
+        User u = persistUser(false, null);
+        Peer p = persistPeer(false, "schedule", null);
+        assignOwner(p.id, u.id);
+        persistSchedule(p.id, ALL_DAYS, openFrom(), openTo());
+
+        job.tick();
+
+        assertThat(Peer.<Peer>findById(p.id).enabled).isFalse();
+    }
+
+    @Test
+    void tick_theSameWindowStillOpensAnActiveUsersPeer() {
+        User u = persistUser(true, null);
+        Peer p = persistPeer(false, "manual", null);
+        assignOwner(p.id, u.id);
+        persistSchedule(p.id, ALL_DAYS, LocalTime.of(8, 0), LocalTime.of(18, 0));
+
+        job.tick(justAfterEightLocal());
+
+        Peer reloaded = Peer.findById(p.id);
+        assertThat(reloaded.enabled).isTrue();
+        assertThat(reloaded.enabledSource).isEqualTo("schedule");
     }
 }

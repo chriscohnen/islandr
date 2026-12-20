@@ -54,9 +54,8 @@ services:
       # SQLite lives on the data volume so config survives container restarts.
       # DB sits at the volume root (which always exists); the container image has
       # no /var/lib/islandr/data subdir, so pointing at data/ fails on a fresh
-      # volume with SQLite error 14 (SQLITE_CANTOPEN). For a team-size Postgres
-      # instead, set QUARKUS_DATASOURCE_DB_KIND=postgresql and the
-      # QUARKUS_DATASOURCE_* / _DIALECT vars (see ../install.md).
+      # volume with SQLite error 14 (SQLITE_CANTOPEN). SQLite is the only
+      # supported database (ADR-0035).
       QUARKUS_DATASOURCE_JDBC_URL: jdbc:sqlite:/var/lib/islandr/islandr.db
 
       # Encryption key for the `encrypted` private-key retention mode (ADR-0007).

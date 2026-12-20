@@ -173,8 +173,9 @@ public final class PeerDto {
             // Optional per-peer MTU override (576–65535). null = use global setting.
             @Min(576) @Max(65535) Integer mtu,
 
-            // When true, the server generates and stores a preshared key for this peer.
-            boolean generatePresharedKey,
+            // Whether the server generates and stores a preshared key for this peer.
+            // null = the default: yes. An explicit false leaves the peer without one.
+            Boolean generatePresharedKey,
 
             // Optional geocoding — meaningful for type='site' only (physical gateway
             // device location); ignored/cleared for client peers.

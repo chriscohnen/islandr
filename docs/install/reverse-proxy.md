@@ -155,6 +155,14 @@ If Cloudflare sits in front (orange-clouded DNS, with or without a reverse proxy
   `islandr.yourdomain.com`. Without it the cookie still functions, but nothing stops it from being
   replayed over a plain-HTTP request if one ever reaches the origin — the rewrite is what actually
   enforces HTTPS-only for the session.
+- **Browser Cache TTL**: set it to **Respect Existing Headers** under Caching → Configuration.
+  Islandr sends `Cache-Control: no-cache` for its scripts and styles (`/js/`, `/css/`) so a browser
+  asks again after every update. The default TTL of 4 hours replaces that header at the edge with
+  `max-age=14400`, and after an update the browser keeps running the old front end for up to four
+  hours, with new fields missing from forms. Check it with
+  `curl -sI https://islandr.yourdomain.com/js/app.js | grep -i cache-control`; the answer must be
+  `no-cache`. Cloudflare itself does not need to hold these files, so a Cache Rule that bypasses
+  the cache for `/js/*` and `/css/*` is optional.
 
 ## No domain at all
 

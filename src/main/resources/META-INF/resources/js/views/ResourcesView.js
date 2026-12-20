@@ -42,6 +42,7 @@ export default defineComponent({
       // revoked every port-scoped grant on the port).
       portFormFor: null,
       portEditId: null,
+      copiedUrl: null,
       portForm: { allPorts: false, port: "", portEnd: "", transport: "tcp", protocol: "", label: "", pathPrefix: "", defaultUser: "", alsoSftp: false, links: [],
         // #72: empty string, not 0 — the port is "unlimited" until the admin
         // types a number, and 0 would mean "nobody may ever reach it".
@@ -329,7 +330,7 @@ export default defineComponent({
     openCreate() {
       this.modal = "create";
       this.editId = null;
-      this.form = { name: "", ip: "", description: "", type: "computer", dnsName: "", dnsFlat: false, dnsAliasesText: "", ip6: "", mac: "", linkFqdn: "" };
+      this.form = { name: "", ip: "", description: "", type: "computer", dnsName: "", dnsFlat: false, dnsWildcard: false, dnsAliasesText: "", ip6: "", mac: "", linkFqdn: "" };
       this.formError = null;
       this.identifyResult = null;
     },
@@ -347,7 +348,7 @@ export default defineComponent({
       // in; accepting it is one explicit click (acceptDnsNameSuggestion).
       this.form = {
         name: r.name, ip: r.ip, description: r.description || "", type: r.type || "computer",
-        dnsName: r.dnsName || "", dnsFlat: !!r.dnsFlat, mac: r.mac || "",
+        dnsName: r.dnsName || "", dnsFlat: !!r.dnsFlat, dnsWildcard: !!r.dnsWildcard, mac: r.mac || "",
         dnsAliasesText: (r.dnsAliases || []).join(", "), ip6: r.ip6 || "", linkFqdn: r.linkFqdn || "",
       };
       this.formError = null;
@@ -485,7 +486,53 @@ export default defineComponent({
     },
     // resource-links-by-name: the names a port may link by — only the
     // resource's own (main name and aliases), never free text.
-    addPortLink() { this.portForm.links.push({ label: "", host: "", path: "" }); },
+    // resource-urls-visible: the finished URLs of a web port, as the portal builds them from
+    // what is stored. A partner's public name stands in for the IP; a DNS label is shown as it
+    // is stored (the hub's resolver adds the zone).
+    portUrls(r, p) {
+      if (p.protocol !== "HTTP" && p.protocol !== "HTTPS") return [];
+      // "all ports" (0) and ranges have no single address to open.
+      if (!p.port || p.portEnd) return [];
+      const scheme = p.protocol === "HTTPS" ? "https" : "http";
+      const host = (h) => {
+        if (h === "ip") return r.ip;
+        if (h === "@fqdn") return r.linkFqdn || r.ip;
+        return h || (r.linkFqdn || r.dnsName || r.ip);
+      };
+      const url = (h, path) => scheme + "://" + host(h) + ":" + p.port + (path || "");
+      const out = [{ label: p.label || "", url: url(p.linkHost, p.pathPrefix) }];
+      for (const l of p.links || []) out.push({ label: l.label, url: url(l.host || p.linkHost, l.path) });
+      return out;
+    },
+    async copyUrl(url) {
+      try {
+        if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(url);
+        else {
+          const ta = document.createElement("textarea");
+          ta.value = url; ta.style.position = "fixed"; ta.style.opacity = "0";
+          document.body.appendChild(ta); ta.select(); document.execCommand("copy"); document.body.removeChild(ta);
+        }
+        this.copiedUrl = url;
+        setTimeout(() => { if (this.copiedUrl === url) this.copiedUrl = null; }, 2000);
+      } catch { /* the URL stays selectable in the list */ }
+    },
+    addPortLink() { this.portForm.links.push({ label: "", host: "", sub: "", path: "" }); },
+    // link-host-wildcard: with a wildcard on the resource, a link may point at "<label>.<name>".
+    // The form keeps the choice "@sub" plus the label; the server stores "<label>.<name>".
+    portLinkWildcardBase() {
+      const r = this.resources.find((x) => x.id === this.portFormFor);
+      return r && r.dnsWildcard && r.dnsName ? r.dnsName : "";
+    },
+    splitLinkHost(host) {
+      const h = host || "";
+      const dot = h.indexOf(".");
+      return dot > 0 && h[0] !== "@" ? { host: "@sub", sub: h.slice(0, dot), subBase: h.slice(dot + 1) } : { host: h, sub: "", subBase: "" };
+    },
+    joinLinkHost(host, sub, subBase) {
+      if (host !== "@sub") return host || null;
+      const label = (sub || "").trim().toLowerCase();
+      return label ? label + "." + (subBase || this.portLinkWildcardBase()) : null;
+    },
     removePortLink(i) { this.portForm.links.splice(i, 1); },
     portLinkNames() {
       const r = this.resources.find((x) => x.id === this.portFormFor);
@@ -515,7 +562,7 @@ export default defineComponent({
     openPortForm(resourceId) {
       this.portFormFor = resourceId;
       this.portEditId = null;
-      this.portForm = { allPorts: false, port: "", portEnd: "", transport: "tcp", protocol: "", label: "", pathPrefix: "", defaultUser: "", alsoSftp: false, links: [], linkHost: "",
+      this.portForm = { allPorts: false, port: "", portEnd: "", transport: "tcp", protocol: "", label: "", pathPrefix: "", defaultUser: "", alsoSftp: false, links: [], linkHost: "", linkSub: "", linkSubBase: "",
         maxConcurrentUsers: "", maxReservationMinutes: "", autoApproveReservations: true,
         rdpClipboard: false, rdpFileTransfer: false, rdpAccessMode: "native" };
       this.portError = null;
@@ -539,8 +586,8 @@ export default defineComponent({
         pathPrefix: p.pathPrefix || "",
         defaultUser: p.defaultUser || "",
         alsoSftp: !!p.alsoSftp,
-        links: (p.links || []).map((l) => ({ label: l.label, host: l.host || "", path: l.path || "" })),
-        linkHost: p.linkHost || "",
+        links: (p.links || []).map((l) => ({ label: l.label, ...this.splitLinkHost(l.host), path: l.path || "" })),
+        ...(() => { const s = this.splitLinkHost(p.linkHost); return { linkHost: s.host, linkSub: s.sub, linkSubBase: s.subBase }; })(),
         maxConcurrentUsers: p.maxConcurrentUsers == null ? "" : String(p.maxConcurrentUsers),
         maxReservationMinutes: p.maxReservationMinutes == null ? "" : String(p.maxReservationMinutes),
         autoApproveReservations: p.autoApproveReservations !== false,
@@ -771,9 +818,9 @@ export default defineComponent({
             alsoSftp: this.portForm.protocol === "SSH" && this.portForm.alsoSftp,
             // port-multi-links: always sent for a web port, so removing the last link sticks
             links: this.portForm.protocol === "HTTP" || this.portForm.protocol === "HTTPS"
-              ? this.portForm.links.filter((l) => l.label.trim()).map((l) => ({ label: l.label.trim(), host: l.host || null, path: l.path.trim() || null }))
+              ? this.portForm.links.filter((l) => l.label.trim()).map((l) => ({ label: l.label.trim(), host: this.joinLinkHost(l.host, l.sub, l.subBase), path: l.path.trim() || null }))
               : null,
-            linkHost: this.portForm.linkHost || null,
+            linkHost: this.joinLinkHost(this.portForm.linkHost, this.portForm.linkSub, this.portForm.linkSubBase),
             // Blank capacity fields go over the wire as null ("unlimited" /
             // "no ceiling"), not as 0 or "" — the server distinguishes absent
             // from zero and the entity treats null as "not reservable".
@@ -1243,6 +1290,18 @@ export default defineComponent({
             </span>
           </div>
 
+          <!-- resource-urls-visible: the finished addresses of the web ports -->
+          <div v-for="p in r.ports.filter((x) => portUrls(r, x).length)" :key="'u' + p.id" class="res-port-urls">
+            <div v-for="(u, i) in portUrls(r, p)" :key="i" style="display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-xs)">
+              <span v-if="u.label" style="color: var(--fg3)">{{ u.label }}</span>
+              <span class="mono" style="user-select: all; overflow-wrap: anywhere; flex: 1 1 200px; min-width: 0">{{ u.url }}</span>
+              <button type="button" class="btn btn-ghost btn-sm" :aria-label="t('resources.url_copy')" @click="copyUrl(u.url)">
+                {{ copiedUrl === u.url ? t('resources.url_copied') : t('resources.url_copy') }}
+              </button>
+            </div>
+          </div>
+          <div v-if="r.dnsWildcard && r.dnsName && r.ports.some((x) => portUrls(r, x).length)" class="field-hint">{{ t('resources.url_wildcard_hint', { name: r.dnsName }) }}</div>
+
           <!-- Add port form -->
           <div v-if="portFormFor === r.id" class="res-inline-form">
             <form @submit.prevent="submitPort">
@@ -1316,15 +1375,17 @@ export default defineComponent({
                      address, told apart by name and path). The scheme is the port's own. -->
                 <div v-if="portForm.protocol === 'HTTP' || portForm.protocol === 'HTTPS'" class="field" style="margin: 0; flex-basis: 100%">
                   <label>{{ t('resources.label_more_links') }}</label>
-                  <div v-for="(l, i) in portForm.links" :key="i" style="display: flex; gap: var(--space-2); margin-bottom: var(--space-2)">
-                    <input class="input" style="flex: 1" v-model="l.label" maxlength="64" :placeholder="t('resources.more_link_label_ph')" />
-                    <select class="input" style="flex: 1" v-model="l.host" :aria-label="t('resources.label_link_host')">
+                  <div v-for="(l, i) in portForm.links" :key="i" style="display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-2)">
+                    <input class="input" style="flex: 1 1 140px; min-width: 0" v-model="l.label" maxlength="64" :placeholder="t('resources.more_link_label_ph')" />
+                    <select class="input" style="flex: 1 1 180px; min-width: 0" v-model="l.host" :aria-label="t('resources.label_link_host')">
                       <option value="">{{ t('resources.more_link_host_port') }}</option>
                       <option value="ip">{{ t('resources.link_host_ip') }}</option>
                       <option v-if="portLinkFqdn()" value="@fqdn">{{ portLinkFqdn() }}</option>
                       <option v-for="n in portLinkNames()" :key="n" :value="n">{{ n }}</option>
+                      <option v-if="portLinkWildcardBase() || l.host === '@sub'" value="@sub">{{ t('resources.link_host_sub', { name: l.subBase || portLinkWildcardBase() }) }}</option>
                     </select>
-                    <input class="input mono" style="flex: 1" v-model="l.path" placeholder="/app" />
+                    <input v-if="l.host === '@sub'" class="input mono" style="flex: 1 1 120px; min-width: 0" v-model="l.sub" maxlength="63" placeholder="auth" :aria-label="t('resources.link_sub_label')" />
+                    <input class="input mono" style="flex: 1 1 120px; min-width: 0" v-model="l.path" placeholder="/app" />
                     <button type="button" class="btn btn-ghost btn-sm" :aria-label="t('resources.more_link_remove')" @click="removePortLink(i)">✕</button>
                   </div>
                   <button type="button" class="btn btn-ghost btn-sm" :disabled="portForm.links.length >= 20" @click="addPortLink">
@@ -1339,7 +1400,9 @@ export default defineComponent({
                     <option value="ip">{{ t('resources.link_host_ip') }}</option>
                     <option v-if="portLinkFqdn()" value="@fqdn">{{ portLinkFqdn() }}</option>
                     <option v-for="n in portLinkNames()" :key="n" :value="n">{{ n }}</option>
+                    <option v-if="portLinkWildcardBase() || portForm.linkHost === '@sub'" value="@sub">{{ t('resources.link_host_sub', { name: portForm.linkSubBase || portLinkWildcardBase() }) }}</option>
                   </select>
+                  <input v-if="portForm.linkHost === '@sub'" class="input mono" style="margin-top: var(--space-2)" v-model="portForm.linkSub" maxlength="63" placeholder="auth" :aria-label="t('resources.link_sub_label')" />
                 </div>
 
               </div>
@@ -1523,6 +1586,11 @@ export default defineComponent({
                 <label for="resDnsAliases" style="margin-top: var(--space-3)">{{ t('resources.field_dns_aliases') }} <span style="color:var(--fg3); font-weight:400">(optional)</span></label>
                 <input id="resDnsAliases" class="input mono" v-model="form.dnsAliasesText" :placeholder="t('resources.field_dns_aliases_ph')" />
                 <div class="field-hint">{{ t('resources.field_dns_aliases_hint') }}</div>
+                <label style="display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; user-select: none; margin-top: var(--space-2); font-family: var(--font-sans); font-size: var(--text-sm); color: var(--fg1); font-weight: 500; text-transform: none; letter-spacing: 0">
+                  <input type="checkbox" v-model="form.dnsWildcard" style="width: 16px; height: 16px; accent-color: var(--accent); margin: 0" />
+                  <span>{{ t('resources.field_dns_wildcard_label') }}</span>
+                </label>
+                <div class="field-hint" style="margin-top: var(--space-1)">{{ t('resources.field_dns_wildcard_hint') }}</div>
               </template>
             </div>
 

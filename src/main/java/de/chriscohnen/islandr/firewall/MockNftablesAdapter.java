@@ -27,19 +27,42 @@ public class MockNftablesAdapter implements NftablesAdapter {
     public volatile BootTableHandover bootTableResult = BootTableHandover.UNSUPPORTED;
     public volatile int bootTableRemovalCount;
 
+    /** Test hook: how long validate takes, and the most validate→apply runs seen at once. */
+    public volatile long validateDelayMs;
+    private final java.util.concurrent.atomic.AtomicInteger inFlight = new java.util.concurrent.atomic.AtomicInteger();
+    public final java.util.concurrent.atomic.AtomicInteger maxInFlight = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** What {@link #listRuleset()} returns; null = not readable. */
+    public volatile String rulesetJson;
+
+    @Override
+    public java.util.Optional<String> listRuleset() {
+        return java.util.Optional.ofNullable(rulesetJson);
+    }
+
     @Override
     public ValidationResult validate(String rulesetText) {
-        if (forceUnavailable) throw new ProxyUnavailableException("mock: proxy unavailable");
-        if (forceFailure != null) return ValidationResult.fail(forceFailure);
+        maxInFlight.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
+        if (validateDelayMs > 0) {
+            try { Thread.sleep(validateDelayMs); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
+        if (forceUnavailable) { inFlight.decrementAndGet(); throw new ProxyUnavailableException("mock: proxy unavailable"); }
+        if (forceFailure != null) { inFlight.decrementAndGet(); return ValidationResult.fail(forceFailure); }
         return ValidationResult.success();
     }
 
     @Override
     public void apply(String rulesetText) {
-        if (forceUnavailable) throw new ProxyUnavailableException("mock: proxy unavailable");
-        if (forceFailure != null) {
-            throw new NftablesException("mock validation failed: " + forceFailure);
+        try {
+            if (forceUnavailable) throw new ProxyUnavailableException("mock: proxy unavailable");
+            if (forceFailure != null) {
+                throw new NftablesException("mock validation failed: " + forceFailure);
+            }
+        } catch (RuntimeException e) {
+            inFlight.decrementAndGet();
+            throw e;
         }
+        inFlight.decrementAndGet();
         lastApplied = rulesetText;
         applyCount++;
         LOG.debugf("MockNftablesAdapter applied %d-byte ruleset (#%d)",
@@ -55,10 +78,14 @@ public class MockNftablesAdapter implements NftablesAdapter {
     @Override
     public void resetForTests() {
         lastApplied = null;
+        rulesetJson = null;
         applyCount = 0;
         forceFailure = null;
         forceUnavailable = false;
         bootTableResult = BootTableHandover.UNSUPPORTED;
         bootTableRemovalCount = 0;
+        validateDelayMs = 0;
+        inFlight.set(0);
+        maxInFlight.set(0);
     }
 }

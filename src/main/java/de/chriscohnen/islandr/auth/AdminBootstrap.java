@@ -48,6 +48,16 @@ public class AdminBootstrap {
         return passwordHash != null;
     }
 
+    /** True for a session that signed in as the ENV recovery admin itself — the
+     *  one identity security keys belong to (ADR-0028, F7). An OIDC or local
+     *  user never matches, even with admin rights, and nothing matches while
+     *  no password is configured. */
+    public boolean isRecoverySession(AuthContext a) {
+        return a != null && isEnabled()
+                && Session.LOCAL.equals(a.provider())
+                && configuredUser.equals(a.principal());
+    }
+
     public String userName() {
         return configuredUser;
     }
