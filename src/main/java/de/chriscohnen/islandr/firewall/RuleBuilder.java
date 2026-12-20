@@ -795,7 +795,7 @@ public class RuleBuilder {
         if (subnet == null || subnet.isBlank()) return null;
         try {
             de.chriscohnen.islandr.peer.IpSubnet net = de.chriscohnen.islandr.peer.IpSubnet.parse(subnet);
-            return net.networkAddress() + "/" + net.prefix();
+            return net.networkCidr();
         } catch (IllegalArgumentException e) {
             return null;
         }

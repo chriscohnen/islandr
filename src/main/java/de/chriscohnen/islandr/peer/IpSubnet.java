@@ -95,6 +95,11 @@ public final class IpSubnet {
         return intToAddr(networkInt.add(BigInteger.ONE), v6 ? 16 : 4);
     }
 
+    /** The subnet in its canonical form, host bits cleared: "10.8.0.1/24" → "10.8.0.0/24". */
+    public String networkCidr() {
+        return intToAddr(networkInt, v6 ? 16 : 4) + "/" + prefix;
+    }
+
     public int prefix() {
         return prefix;
     }

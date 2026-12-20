@@ -10,6 +10,8 @@ Where a change has a rationale worth reading before you rely on it, the linked A
 
 ## 1.7.0
 
+- Fixed: the masquerade rule for a partner site now names the tunnel network (`10.77.140.0/24`) instead of the hub's own address with the prefix (`10.77.140.1/24`). nftables masked the host bits, so traffic behaved the same; the ruleset text was wrong.
+- Security: security keys can only be registered while signed in as the recovery admin (the ENV password); an OIDC admin can still list and remove keys but no longer enrol one. Keys also stop working for sign-in while no `ISLANDR_ADMIN_PASSWORD` is set. Before, a later-disabled admin could keep a way in through a key they had registered.
 - Changed: SQLite is now documented as the only supported database ([ADR-0035](docs/adr/0035-sqlite-is-the-only-database.md)). PostgreSQL was never tested and is not supported; nothing changes for existing installations.
 - Fixed: two firewall recomputes at the same moment can no longer apply the older ruleset last. They now run one after the other, each until its change is committed.
 - Fixed: a resource's "all ports" or range entry no longer opens a port that is held back on the same resource: an unreserved capacity-limited port, or an RDP port set to web-only. The ruleset drops that port ahead of the wider accept; whole-network grants now do the same for web-only ports.

@@ -255,4 +255,11 @@ class IpSubnetTest {
         }
         return out;
     }
+
+    @Test
+    void networkCidr_clearsTheHostBitsOfTheServerAddress() {
+        assertThat(IpSubnet.parse("10.77.140.1/24").networkCidr()).isEqualTo("10.77.140.0/24");
+        assertThat(IpSubnet.parse("10.8.0.0/24").networkCidr()).isEqualTo("10.8.0.0/24");
+        assertThat(IpSubnet.parse("fd00:1::1/64").networkCidr()).isEqualTo("fd00:1::/64");
+    }
 }

@@ -66,6 +66,7 @@ export default defineComponent({
       // Security keys for the local recovery admin (ADR-0028, issue #67).
       webauthnCredentials: [],
       webauthnHostSupportsKeys: true,
+      webauthnCanRegister: true,
       webauthnLabel: "",
       webauthnRegistering: false,
       webauthnError: null,
@@ -1017,7 +1018,10 @@ export default defineComponent({
         // register call itself still fails with a clear message if the host
         // genuinely can't carry a credential; this only skips a redundant
         // client-side "no" the server would say anyway.
-        if (avail) this.webauthnHostSupportsKeys = avail.hostSupportsKeys;
+        if (avail) {
+          this.webauthnHostSupportsKeys = avail.hostSupportsKeys;
+          this.webauthnCanRegister = avail.canRegister;
+        }
       } catch {
         // Non-fatal — the rest of Settings works without this card.
       }
@@ -1961,7 +1965,10 @@ export default defineComponent({
           </li>
         </ul>
 
-        <form @submit.prevent="registerWebauthnKey" style="display: flex; gap: var(--space-2); align-items: flex-end; flex-wrap: wrap">
+        <div v-if="!webauthnCanRegister" class="callout callout-info">
+          {{ t('settings.webauthn_recovery_only') }}
+        </div>
+        <form v-else @submit.prevent="registerWebauthnKey" style="display: flex; gap: var(--space-2); align-items: flex-end; flex-wrap: wrap">
           <div class="field" style="margin: 0; flex: 1; min-width: 180px">
             <label for="webauthnLabel">{{ t('settings.webauthn_label_field') }}</label>
             <input id="webauthnLabel" class="input" v-model="webauthnLabel"

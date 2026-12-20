@@ -6,6 +6,7 @@ import jakarta.inject.Inject;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
+import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
@@ -25,7 +26,8 @@ import java.util.Map;
  * Security keys for the local recovery admin (ADR-0028, issue #67).
  *
  * <p>Two ceremonies, two calls each. Enrolling requires an existing admin
- * session — you add a second factor to an account you are already holding.
+ * session of the recovery admin itself (F7) — you add a second factor to the
+ * account you are holding, and an OIDC admin does not hold it.
  * Signing in does not, because that is the point of it.
  *
  * <p>A successful assertion ends in {@link SessionService}, the same row and
@@ -55,16 +57,21 @@ public class WebAuthnResource {
     /** What the login screen needs before it decides whether to offer a key:
      *  {@code usableHere} false with {@code registered} true means a key exists
      *  but belongs to another name — worth saying, because the browser will not. */
-    public record Availability(boolean hostSupportsKeys, boolean registered, boolean usableHere) {}
+    public record Availability(boolean hostSupportsKeys, boolean registered, boolean usableHere,
+                               boolean canRegister) {}
 
     @GET
     @Path("/availability")
-    public Availability availability(@HeaderParam("Host") String host) {
+    public Availability availability(@Context ContainerRequestContext ctx,
+                                     @HeaderParam("Host") String host) {
         String rpId = RelyingPartyId.of(host);
+        // Keys only count while the recovery identity they belong to exists.
+        boolean recovery = adminBootstrap.isEnabled();
         return new Availability(
                 rpId != null,
-                store.hasAny(WebAuthnCredential.LOCAL_ADMIN),
-                rpId != null && store.hasUsableFrom(WebAuthnCredential.LOCAL_ADMIN, rpId));
+                recovery && store.hasAny(WebAuthnCredential.LOCAL_ADMIN),
+                recovery && rpId != null && store.hasUsableFrom(WebAuthnCredential.LOCAL_ADMIN, rpId),
+                adminBootstrap.isRecoverySession(Auth.current(ctx)));
     }
 
     @POST
@@ -72,7 +79,7 @@ public class WebAuthnResource {
     public JsonObject registerChallenge(@Context ContainerRequestContext ctx,
                                         @HeaderParam("Host") String host,
                                         RegisterStart body) {
-        Auth.requireAdmin(ctx);
+        requireRecoverySession(ctx);
         return webAuthn.registerChallenge(RelyingPartyId.of(host),
                 body == null ? null : body.label());
     }
@@ -83,7 +90,7 @@ public class WebAuthnResource {
                                    @HeaderParam("Host") String host,
                                    @HeaderParam("Origin") String origin,
                                    VerifyRequest body) {
-        AuthContext a = Auth.requireAdmin(ctx);
+        AuthContext a = requireRecoverySession(ctx);
         requireResponse(body);
         String rpId = RelyingPartyId.of(host);
         String credentialId = webAuthn.verify(rpId, origin, body.response(), body.label(), true);
@@ -96,6 +103,7 @@ public class WebAuthnResource {
     @POST
     @Path("/login/challenge")
     public JsonObject loginChallenge(@HeaderParam("Host") String host) {
+        requireRecoveryIdentity();
         return webAuthn.loginChallenge(RelyingPartyId.of(host));
     }
 
@@ -106,6 +114,7 @@ public class WebAuthnResource {
                                 @Context io.vertx.core.http.HttpServerRequest request,
                                 VerifyRequest body) {
         requireResponse(body);
+        requireRecoveryIdentity();
         String rpId = RelyingPartyId.of(host);
         webAuthn.verify(rpId, origin, body.response(), null, false);
 
@@ -136,6 +145,25 @@ public class WebAuthnResource {
         audit.logDelete(a.principal(), "auth.webauthn_remove", "WebAuthnCredential:" + id,
                 Map.of("id", id));
         return Response.noContent().build();
+    }
+
+    /** Enrolling adds a way into the recovery identity, so only a session that
+     *  is that identity may do it. Any admin may list and remove keys — taking
+     *  access away needs no such gate. */
+    private AuthContext requireRecoverySession(ContainerRequestContext ctx) {
+        AuthContext a = Auth.requireAdmin(ctx);
+        if (!adminBootstrap.isRecoverySession(a)) {
+            throw new ForbiddenException("security keys can only be registered from the recovery admin session");
+        }
+        return a;
+    }
+
+    /** With no ENV password the recovery identity is switched off, and so are
+     *  the keys that open it. */
+    private void requireRecoveryIdentity() {
+        if (!adminBootstrap.isEnabled()) {
+            throw new WebAuthnService.CeremonyFailedException("the recovery admin is not enabled");
+        }
     }
 
     private static void requireResponse(VerifyRequest body) {
