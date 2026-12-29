@@ -178,6 +178,7 @@ public class WebhookDispatcher {
     private static int gotifyPriority(String eventType) {
         if (WebhookEventType.ACME_CERT_RENEWAL_FAILED.equals(eventType)
                 || WebhookEventType.FIREWALL_APPLY_FAILED.equals(eventType)
+                || WebhookEventType.FIREWALL_DRIFT.equals(eventType)
                 || WebhookEventType.PEER_DISCONNECTED.equals(eventType)) {
             return 8;
         }
@@ -196,6 +197,7 @@ public class WebhookDispatcher {
             case WebhookEventType.ACME_CERT_RENEWED -> "Certificate renewed";
             case WebhookEventType.ACME_CERT_RENEWAL_FAILED -> "Certificate renewal failed";
             case WebhookEventType.FIREWALL_APPLY_FAILED -> "Firewall apply failed";
+            case WebhookEventType.FIREWALL_DRIFT -> "Firewall changed outside Islandr";
             case WebhookEventType.WG_UNMANAGED_PEER -> "Unmanaged WireGuard peer";
             case WebhookEventType.TEST -> "Test notification";
             default -> eventType;

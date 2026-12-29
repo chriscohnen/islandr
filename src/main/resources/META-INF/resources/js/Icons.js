@@ -336,6 +336,12 @@ export const PATHS = {
     '<rect x="2" y="5" width="20" height="14" rx="2"/>',
   ],
 
+  // key-round (Lucide) — API Keys
+  "api-key": [
+    '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 0 1-1h1a1 1 0 0 0 1-1v-1.172a2 2 0 0 0-.586-1.414L8.414 14"/>',
+    '<circle cx="15" cy="9" r="5"/>',
+  ],
+
   // globe — DNS
   dns: [
     '<circle cx="12" cy="12" r="10"/>',
@@ -433,6 +439,20 @@ export const PATHS = {
   // activity — Puls-Linie für den Netzwerk-Diagnose-Trigger auf Atlas, ADR-0025 (Lucide "activity", MIT)
   activity: [
     '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+  ],
+
+  // more — opens the row menu (ActionMenu). Lucide "ellipsis", MIT.
+  more: [
+    '<circle cx="12" cy="12" r="1"/>',
+    '<circle cx="19" cy="12" r="1"/>',
+    '<circle cx="5" cy="12" r="1"/>',
+  ],
+
+  // alert — something needs a look (dashboard). Lucide "triangle-alert", MIT.
+  alert: [
+    '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/>',
+    '<path d="M12 9v4"/>',
+    '<path d="M12 17h.01"/>',
   ],
 
   // clock — Reservierungsfenster/Restlaufzeit (#72). Lucide "clock", MIT.

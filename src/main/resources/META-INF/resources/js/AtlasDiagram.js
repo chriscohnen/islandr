@@ -197,7 +197,7 @@ export default defineComponent({
     // as an outcome nobody has measured yet.
     probePending: { type: Boolean, default: false },
   },
-  emits: ["drag-grant", "drag-grant-network", "revoke-edge", "user-click", "resource-click", "peer-click", "site-click"],
+  emits: ["drag-grant", "drag-grant-network", "revoke-edge", "edge-click", "user-click", "resource-click", "peer-click", "site-click"],
   data() {
     return {
       dragFromUserId: null,
@@ -215,7 +215,7 @@ export default defineComponent({
       hoveredNode: null, // node under the pointer, for the hover tooltip
       hoveredKind: null, // "resource" | "user" | "hub" — which card layout to render
       hoverPos: { x: 0, y: 0 }, // tooltip position, in container px
-      hoveredEdgeKey: null, // edge under the pointer while tool === "revoke"
+      hoveredEdgeKey: null, // edge under the pointer
       // { type: "user"|"resource"|"circle", id } — whichever clickable
       // element the pointer plainly hovers (no drag in progress). Merged
       // with dragHoverTarget by visualHoverTarget() so hovering a
@@ -883,11 +883,10 @@ export default defineComponent({
       this.endDrag();
     },
     onEdgeClick(edge) {
-      if (this.tool !== "revoke") return;
-      this.$emit("revoke-edge", edge);
+      if (this.tool === "revoke") { this.$emit("revoke-edge", edge); return; }
+      this.$emit("edge-click", edge);
     },
     onEdgeHover(key) {
-      if (this.tool !== "revoke") return;
       this.hoveredEdgeKey = key;
     },
     onEdgeLeave() {
@@ -1062,10 +1061,10 @@ export default defineComponent({
           <path v-for="line in edgeSplit.lines" :key="line.key" :d="line.path"
                 fill="none"
                 :stroke="(tool === 'revoke' && hoveredEdgeKey === line.key) ? 'var(--danger-solid)' : edgeColor(line.edge.kind)"
-                :stroke-width="(tool === 'revoke' && hoveredEdgeKey === line.key) ? 3.5 : (rowHoverKey === line.key ? 3 : (line.edge.kind === 'network-grant' ? 2.5 : 1.5))"
+                :stroke-width="(tool === 'revoke' && hoveredEdgeKey === line.key) ? 3.5 : (hoveredEdgeKey === line.key && tool === 'grant') ? 3 : (rowHoverKey === line.key ? 3 : (line.edge.kind === 'network-grant' ? 2.5 : 1.5))"
                 :stroke-dasharray="(tool === 'revoke' && hoveredEdgeKey === line.key) ? '5 4' : (line.edge.kind === 'network-grant' ? '8 5' : null)"
-                :stroke-opacity="rowHoverKey ? (rowHoverKey === line.key ? 1 : 0.12) : (tool === 'revoke' ? 0.85 : 0.55)"
-                :style="tool === 'revoke' ? 'cursor: pointer' : ''"
+                :stroke-opacity="rowHoverKey ? (rowHoverKey === line.key ? 1 : 0.12) : (hoveredEdgeKey === line.key && tool === 'grant') ? 1 : (tool === 'revoke' ? 0.85 : 0.55)"
+                :style="(tool === 'revoke' || tool === 'grant') ? 'cursor: pointer' : ''"
                 :marker-end="(tool === 'revoke' && hoveredEdgeKey === line.key) ? 'url(#atlas-arrow-revoke-hover)' : ('url(#atlas-arrow-' + line.edge.kind + ')')"
                 @pointerenter="onEdgeHover(line.key)"
                 @pointerleave="onEdgeLeave()"
@@ -1088,8 +1087,10 @@ export default defineComponent({
                   font-family="var(--font-mono)" fill="var(--fg2)" stroke="var(--canvas)" stroke-width="3"
                   paint-order="stroke">{{ grp.count }}<title>{{ t('atlas.edge_group_title', { n: grp.count }) }}</title></text>
           </g>
-          <template v-if="tool === 'revoke'">
-            <path v-for="line in edgeLines" :key="'hit-' + line.key" :d="line.path"
+          <!-- Under the grant tool a folded line keeps its count tooltip: only lines
+               drawn one by one can be asked for their grant chain. -->
+          <template v-if="tool === 'revoke' || tool === 'grant'">
+            <path v-for="line in (tool === 'revoke' ? edgeLines : edgeSplit.lines)" :key="'hit-' + line.key" :d="line.path"
                   fill="none" stroke="transparent" stroke-width="14"
                   style="cursor: pointer"
                   @pointerenter="onEdgeHover(line.key)"

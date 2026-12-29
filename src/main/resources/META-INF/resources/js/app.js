@@ -1,5 +1,5 @@
 import { createApp, defineComponent, reactive } from "vue";
-import { t, setLocale, locale } from "/js/i18n.js";
+import { t, setLocale, locale, relativeTime, formatDate } from "/js/i18n.js";
 import { ConfirmDialog } from "/js/confirmDialog.js";
 import { createRouter, createWebHashHistory } from "vue-router";
 
@@ -155,7 +155,7 @@ const App = defineComponent({
       selfServicePeerCreation: true,
       ironRdpEnabled: false,
       googleWsAvailable: false,
-      enforcement: { status: "active", runtime: null, bootTable: null },
+      enforcement: { status: "active", runtime: null, bootTable: null, firewall: null },
       installOpen: false,
       installCopied: null,
       installCopyFailed: null,
@@ -267,21 +267,21 @@ const App = defineComponent({
     },
 
     async refreshEnforcement() {
-      if (!this.isAdmin) return;
-      try {
-        const res = await fetch("/api/v1/enforcement/status");
-        if (!res.ok) return;
-        this.enforcement = await res.json();
-      } catch {
-        // ignore — banner just won't show
-      }
-      // Poll only while degraded, to catch recovery — no constant background polling
-      // when enforcement is healthy (which is the normal case, and always so in
-      // real/mock mode where the proxy is not involved).
       clearTimeout(this._enfTimer);
-      if (this.enforcement.status !== "active") {
-        this._enfTimer = setTimeout(() => this.refreshEnforcement(), 10000);
+      if (!this.isAdmin) return;
+      if (!document.hidden) {
+        try {
+          const res = await fetch("/api/v1/enforcement/status");
+          if (res.status === 401) return;
+          if (res.ok) this.enforcement = await res.json();
+        } catch {
+          // ignore — the next round asks again
+        }
       }
+      // Keep asking: a change reaches the firewall after it was saved (ADR-0037), so its
+      // failure can only show up here, on whatever page the admin is by then.
+      clearTimeout(this._enfTimer);
+      this._enfTimer = setTimeout(() => this.refreshEnforcement(), 10000);
     },
     onSettingsChanged(s) {
       this.setupComplete = !!s.setupComplete;
@@ -314,6 +314,8 @@ const App = defineComponent({
       }
     },
     t(key, vars) { return t(key, vars); },
+    relativeTime(iso) { return relativeTime(iso); },
+    formatDate(iso) { return formatDate(iso); },
   },
   template: `
     <template v-if="$route.name === 'login'">
@@ -357,7 +359,7 @@ const App = defineComponent({
           <router-link to="/dns" class="nav-item"><Icon name="dns" />{{ t('nav.dns') }}</router-link>
           <router-link to="/audit" class="nav-item"><Icon name="audit" />{{ t('nav.audit') }}</router-link>
           <router-link to="/webhooks" class="nav-item"><Icon name="link" />{{ t('nav.webhooks') }}</router-link>
-          <router-link to="/api-keys" class="nav-item"><Icon name="identity" />{{ t('nav.api_keys') }}</router-link>
+          <router-link to="/api-keys" class="nav-item"><Icon name="api-key" />{{ t('nav.api_keys') }}</router-link>
           <router-link to="/backup" class="nav-item"><Icon name="download" />{{ t('nav.backup') }}</router-link>
 
           <!-- An admin in a small team is a user too, with their own devices
@@ -390,7 +392,7 @@ const App = defineComponent({
           <span>·</span>
           <button :class="['topbar-lang-btn', lang === 'de' && 'active']" @click="switchLang('de')">DE</button>
         </div>
-        <button class="btn btn-ghost btn-sm theme-toggle" @click="toggleTheme" :title="theme === 'dark' ? 'Zum Hellmodus wechseln' : 'Zum Dunkelmodus wechseln'" aria-label="Theme wechseln">
+        <button class="btn btn-ghost btn-sm theme-toggle" @click="toggleTheme" :title="theme === 'dark' ? t('common.theme_light') : t('common.theme_dark')" :aria-label="theme === 'dark' ? t('common.theme_light') : t('common.theme_dark')">
           <Icon v-if="theme === 'dark'" name="sun" :size="16" />
           <Icon v-else name="moon" :size="16" />
         </button>
@@ -430,6 +432,16 @@ const App = defineComponent({
                 ? t('boot_table.banner_failed')
                 : t('boot_table.banner_dry_run') }}
             <router-link v-if="enforcement.bootTable.handover !== 'failed'" :to="{ name: 'settings' }">{{ t('boot_table.banner_link') }}</router-link>
+          </div>
+        </div>
+        <!-- nft refused the last changes: the old ruleset is still active (R-202). -->
+        <div v-if="adminChrome && enforcement.firewall && enforcement.firewall.failed" class="callout callout-warning" role="status">
+          <div :title="enforcement.firewall.lastOkAt ? formatDate(enforcement.firewall.lastOkAt) : null">
+            <strong>{{ t('firewall_failed.banner_title') }}</strong>
+            {{ enforcement.firewall.lastOkAt
+                ? t('firewall_failed.banner_body', { time: relativeTime(enforcement.firewall.lastOkAt) })
+                : t('firewall_failed.banner_body_never') }}
+            <router-link v-if="$route.name !== 'firewall'" :to="{ name: 'firewall' }">{{ t('firewall_failed.banner_link') }}</router-link>
           </div>
         </div>
         <div v-if="adminChrome && enforcement.status !== 'active'" class="callout callout-warning">

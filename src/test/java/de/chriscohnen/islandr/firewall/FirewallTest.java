@@ -121,7 +121,8 @@ class FirewallTest {
         assertThat(snap.rulesetText()).contains("policy drop");
         assertThat(snap.rulesetText()).contains("flush table inet islandr");
         // Conntrack rules must always be present so return traffic is not dropped.
-        assertThat(snap.rulesetText()).contains("ct state established,related accept");
+        assertThat(snap.rulesetText()).contains("ct state established ct direction reply accept");
+        assertThat(snap.rulesetText()).contains("ct state related accept");
         assertThat(snap.rulesetText()).contains("ct state invalid drop");
     }
 
@@ -141,10 +142,94 @@ class FirewallTest {
         persistPeer(u.id, "ct-peer", "10.8.0.50");
 
         String text = builder.build().rulesetText();
-        int conntrackPos = text.indexOf("ct state established,related accept");
+        int conntrackPos = text.indexOf("ct state established ct direction reply accept");
         int peerRulePos  = text.indexOf("ip saddr 10.8.0.50");
         assertThat(conntrackPos).isGreaterThan(0);
         assertThat(conntrackPos).isLessThan(peerRulePos);
+    }
+
+    // -- revocation ends running connections (ADR-0036) ----------------------
+
+    private static final java.util.regex.Pattern FAST_PATH =
+            java.util.regex.Pattern.compile("ct state established ct mark (0x[0-9a-f]{8}) accept");
+
+    private static String markOf(String ruleset) {
+        java.util.regex.Matcher m = FAST_PATH.matcher(ruleset);
+        assertThat(m.find()).as("ruleset has the fast path").isTrue();
+        return m.group(1);
+    }
+
+    @Test
+    @Transactional
+    void ruleBuilder_everyGrantRuleMarksItsConnectionWithTheRulesetsMark() {
+        seedGrantOnPort22("10.8.0.50");
+
+        String text = builder.build().rulesetText();
+        String mark = markOf(text);
+        assertThat(text.lines().filter(l -> l.contains("saddr 10.8.0.50")))
+                .hasSize(2) // the port and the implicit ping
+                .allSatisfy(l -> assertThat(l).contains(" ct mark set " + mark + " accept comment "));
+    }
+
+    @Test
+    @Transactional
+    void ruleBuilder_establishedTrafficIsCheckedInTheOrderThatEndsWithdrawnConnections() {
+        seedGrantOnPort22("10.8.0.50");
+
+        String text = builder.build().rulesetText();
+        assertThat(text).containsSubsequence(
+                "ct state established ct direction reply ct mark 0x00000001 drop",
+                "ct state established ct direction reply accept",
+                "ct state established ct mark " + markOf(text) + " accept",
+                "ct state established ct mark set 0x00000001",
+                "ip saddr 10.8.0.50");
+        assertThat(text).as("no rule may accept established traffic of any grant wholesale")
+                .doesNotContain("ct state established,related accept");
+    }
+
+    @Test
+    @Transactional
+    void ruleBuilder_markStaysWhileTheGrantsDo_andChangesWhenOneIsWithdrawn() {
+        RoleResourceGrant grant = seedGrantOnPort22("10.8.0.50");
+        String before = markOf(builder.build().rulesetText());
+        assertThat(markOf(builder.build().rulesetText())).isEqualTo(before);
+
+        em.createNativeQuery("DELETE FROM role_resource_grant_ports WHERE grant_id = ?1")
+                .setParameter(1, grant.id).executeUpdate();
+        assertThat(markOf(builder.build().rulesetText())).isNotEqualTo(before);
+    }
+
+    @Test
+    void connectionMark_neverCollidesWithUnmarkedOrWithdrawn() {
+        assertThat(RuleBuilder.markFor(0)).isNotIn("0x00000000", RuleBuilder.WITHDRAWN_MARK);
+        assertThat(RuleBuilder.markFor(1)).isNotIn("0x00000000", RuleBuilder.WITHDRAWN_MARK);
+        assertThat(RuleBuilder.markFor(-1)).isEqualTo("0xffffffff");
+    }
+
+    @Test
+    void markAccept_marksTheAcceptAndNotALogPrefixThatReadsLikeOne() {
+        String logged = "    iifname \"wg0\" ip saddr 10.8.0.5 ct state new limit rate 1/minute log prefix \"islandr-egress x accept comment y \"\n"
+                + "    iifname \"wg0\" ip saddr 10.8.0.5 accept comment \"islandr:peer=x accept comment y\"";
+        assertThat(RuleBuilder.markAccept(logged, "0x0000abcd")).isEqualTo(
+                "    iifname \"wg0\" ip saddr 10.8.0.5 ct state new limit rate 1/minute log prefix \"islandr-egress x accept comment y \"\n"
+                + "    iifname \"wg0\" ip saddr 10.8.0.5 ct mark set 0x0000abcd accept comment \"islandr:peer=x accept comment y\"");
+        String drop = "    iifname \"wg0\" ip saddr 10.8.0.5 tcp dport 3389 drop comment \"islandr:peer=x accept comment y\"";
+        assertThat(RuleBuilder.markAccept(drop, "0x0000abcd")).isEqualTo(drop);
+    }
+
+    private RoleResourceGrant seedGrantOnPort22(String peerIp) {
+        User u = persistUser("withdraw-" + UUID.randomUUID() + "@example.test", "Withdraw User");
+        Role role = persistRole("WithdrawRole");
+        addUserToRole(u.id, role.id);
+        Site site = persistSite("WithdrawSite", "10.40.0.0/16");
+        Resource res = persistResource(site.id, "Server", "10.40.0.1");
+        ResourcePort port = persistPort(res.id, 22, "tcp", "SSH");
+        RoleResourceGrant grant = RoleResourceGrant.createNew(role.id, res.id, false);
+        grant.persist();
+        em.createNativeQuery("INSERT INTO role_resource_grant_ports (grant_id, port_id) VALUES (?1, ?2)")
+                .setParameter(1, grant.id).setParameter(2, port.id).executeUpdate();
+        persistPeer(u.id, "withdraw-peer", peerIp);
+        return grant;
     }
 
     @Test
@@ -732,7 +817,7 @@ class FirewallTest {
         RuleBuilder.Snapshot snap = builder.build();
 
         assertThat(snap.ruleCount()).isEqualTo(2); // 1 all-port rule + 1 ICMP
-        assertThat(snap.rulesetText()).contains("meta l4proto tcp accept");
+        assertThat(RulesetTexts.withoutMarks(snap.rulesetText())).contains("meta l4proto tcp accept");
         assertThat(snap.rulesetText()).doesNotContain("dport 0");
     }
 
@@ -828,7 +913,7 @@ class FirewallTest {
                 .setParameter(1, grant.id).setParameter(2, port.id).executeUpdate();
         persistPeer(user.id, "laptop", "10.8.0.9");
 
-        String text = builder.build().rulesetText();
+        String text = RulesetTexts.withoutMarks(builder.build().rulesetText());
         // Reaches the Everyone-granted resource despite no explicit role membership.
         assertThat(text).contains("ip saddr 10.8.0.9 ip daddr 10.20.0.5 tcp dport 3389 accept");
     }
@@ -865,7 +950,7 @@ class FirewallTest {
         de.chriscohnen.islandr.peer.PeerSelfShare.createNew(
                 ownerPeer.id, colleague.id, 3000, Instant.now().plusSeconds(3600)).persist();
 
-        String text = builder.build().rulesetText();
+        String text = RulesetTexts.withoutMarks(builder.build().rulesetText());
 
         assertThat(text).contains(
                 "ip saddr 10.8.0.81 ip daddr 10.8.0.80 tcp dport 3000 accept");
@@ -914,7 +999,7 @@ class FirewallTest {
         de.chriscohnen.islandr.peer.PeerSelfShare.createNew(
                 ownerPeer.id, colleague.id, 3003, Instant.now().plusSeconds(3600)).persist();
 
-        String text = builder.build().rulesetText();
+        String text = RulesetTexts.withoutMarks(builder.build().rulesetText());
 
         assertThat(text).contains("ip saddr 10.8.0.87 ip daddr 10.8.0.86 tcp dport 3003 accept");
         assertThat(text).contains("ip saddr 10.8.0.88 ip daddr 10.8.0.86 tcp dport 3003 accept");
@@ -1038,7 +1123,7 @@ class FirewallTest {
         RoleResourceGrant.createNew(role.id, res.id, true).persist();
         persistPeer(u.id, "set-all", "10.8.0.84");
 
-        String text = builder.build().rulesetText();
+        String text = RulesetTexts.withoutMarks(builder.build().rulesetText());
 
         assertThat(text.lines().filter(l -> l.contains("ip daddr 10.83.0.5 meta l4proto tcp accept")).count()).isEqualTo(1);
         assertThat(text).contains("ip daddr 10.83.0.5 tcp dport 22 accept");
@@ -1058,9 +1143,59 @@ class FirewallTest {
         RoleResourceGrant.createNew(role.id, res.id, true).persist();
         persistPeer(u.id, "set-dns", "10.8.0.85");
 
-        String text = builder.build().rulesetText();
+        String text = RulesetTexts.withoutMarks(builder.build().rulesetText());
 
         assertThat(text).contains("tcp dport { 53, 853 }").contains("udp dport 53 accept");
+    }
+
+    // -- A network that changes takes its network grants along ----------------
+
+    @Test
+    void deletingANetwork_endsItsNetworkGrantInTheFirewall() {
+        String siteId = grantWholeNetwork("Depot", "10.85.0.0/16", "10.8.0.86");
+        assertThat(mock().lastApplied).contains("ip daddr 10.85.0.0/16");
+
+        given().when().delete("/api/v1/sites/" + siteId).then().statusCode(204);
+
+        assertThat(mock().lastApplied).doesNotContain("10.85.0.0/16");
+    }
+
+    @Test
+    void changingTheRangeOfANetwork_movesItsNetworkGrantInTheFirewall() {
+        String siteId = grantWholeNetwork("Depot", "10.85.0.0/16", "10.8.0.86");
+
+        given().contentType("application/json")
+                .body(java.util.Map.of("name", "Depot", "cidr", "10.86.0.0/16"))
+                .when().put("/api/v1/sites/" + siteId).then().statusCode(200);
+
+        assertThat(mock().lastApplied).contains("ip daddr 10.86.0.0/16").doesNotContain("10.85.0.0/16");
+    }
+
+    @Test
+    void renamingANetwork_doesNotTouchTheFirewall() {
+        String siteId = grantWholeNetwork("Depot", "10.85.0.0/16", "10.8.0.86");
+        int before = mock().applyCount;
+
+        given().contentType("application/json")
+                .body(java.util.Map.of("name", "Depot Nord", "cidr", "10.85.0.0/16"))
+                .when().put("/api/v1/sites/" + siteId).then().statusCode(200);
+
+        assertThat(mock().applyCount).isEqualTo(before);
+    }
+
+    /** One user with one device, whose role opens the whole network; the grant goes through the API. */
+    private String grantWholeNetwork(String network, String cidr, String deviceIp) {
+        String[] ids = io.quarkus.narayana.jta.QuarkusTransaction.requiringNew().call(() -> {
+            User user = persistUser("depot-" + UUID.randomUUID() + "@example.test", "Depot User");
+            Role role = persistRole("DepotRole");
+            addUserToRole(user.id, role.id);
+            persistPeer(user.id, "depot-laptop", deviceIp);
+            return new String[] {role.id, persistSite(network, cidr).id};
+        });
+        given().contentType("application/json")
+                .body(java.util.Map.of("roleId", ids[0], "siteId", ids[1]))
+                .when().post("/api/v1/acl/network-grants").then().statusCode(201);
+        return ids[1];
     }
 
     @Transactional

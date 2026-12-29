@@ -31,8 +31,24 @@ public class RealWgAdapter implements WgAdapter {
     private static final Logger LOG = Logger.getLogger(RealWgAdapter.class);
     private static final int CALL_TIMEOUT_SECONDS = 5;
 
+    /** Where setup-hub.sh installs the helper since 1.8.0. */
+    static final String DEFAULT_HELPER = "/usr/local/libexec/islandr-wg";
+
     private final boolean useSudo;
+    private final String sudo;
     private final WgKeys keys = new WgKeys();
+
+    /**
+     * The root-owned helper that peer changes go through, or null where it is
+     * not installed. The sudoers file then grants the helper instead of
+     * {@code wg set <iface> *}, whose wildcard also allowed
+     * {@code preshared-key <any root-only file>} (ADR-0011, R-203).
+     *
+     * <p>Decided once, at startup: a hub set up before 1.8.0 has neither the
+     * helper nor its sudoers line, and an update adds neither. It keeps calling
+     * {@code wg} directly until the admin makes the switch and restarts.
+     */
+    private final String helper;
 
     /** Directory the short-lived preshared-key file is created in; empty means
      *  the JVM's temp directory. See {@link #createPskFile(String)}. */
@@ -49,8 +65,31 @@ public class RealWgAdapter implements WgAdapter {
     }
 
     public RealWgAdapter(boolean useSudo, String pskDir) {
+        this(useSudo, pskDir, "");
+    }
+
+    public RealWgAdapter(boolean useSudo, String pskDir, String helper) {
+        this(useSudo, pskDir, helper, "sudo");
+    }
+
+    /** {@code sudo} is a parameter for the tests only. */
+    RealWgAdapter(boolean useSudo, String pskDir, String helper, String sudo) {
         this.useSudo = useSudo;
         this.pskDir = pskDir == null ? "" : pskDir;
+        this.sudo = sudo;
+        // Without sudo there is no grant to narrow, wg runs as this process.
+        this.helper = useSudo && helper != null && !helper.isBlank()
+                && java.nio.file.Files.isExecutable(java.nio.file.Path.of(helper)) ? helper : null;
+    }
+
+    /** Whether peer changes go through the helper rather than {@code wg} itself. */
+    public boolean usesHelper() {
+        return helper != null;
+    }
+
+    /** The program that changes peers: it takes the arguments of {@code wg set}. */
+    private String peerCommand() {
+        return helper != null ? helper : "wg";
     }
 
     // Keys are made in-process, see WgKeys: `wg` is only needed for set/show.
@@ -73,10 +112,23 @@ public class RealWgAdapter implements WgAdapter {
     public void setPeer(String iface, String publicKey, String allowedIps, String presharedKey) {
         if (presharedKey == null) {
             runCapture(new String[]{
-                    "wg", "set", iface,
+                    peerCommand(), "set", iface,
                     "peer", publicKey,
                     "allowed-ips", allowedIps
             }, null, useSudo);
+            return;
+        }
+        if (helper != null) {
+            // The helper takes the key on standard input: no file, so nothing
+            // on disk and no path that could point somewhere else. Empty means
+            // "remove the key" and has to be said, not implied by empty input.
+            boolean clear = presharedKey.isEmpty();
+            runCapture(new String[]{
+                    helper, "set", iface,
+                    "peer", publicKey,
+                    "preshared-key", clear ? "/dev/null" : "/dev/stdin",
+                    "allowed-ips", allowedIps
+            }, clear ? null : presharedKey + "\n", useSudo);
             return;
         }
         // wg set ... preshared-key takes a file path — write one, use it, delete it.
@@ -208,7 +260,7 @@ public class RealWgAdapter implements WgAdapter {
     @Override
     public void removePeer(String iface, String publicKey) {
         runCapture(new String[]{
-                "wg", "set", iface,
+                peerCommand(), "set", iface,
                 "peer", publicKey,
                 "remove"
         }, null, useSudo);
@@ -406,11 +458,11 @@ public class RealWgAdapter implements WgAdapter {
      * decides per-invocation because not every {@code wg} subcommand needs privilege
      * ({@code genkey}/{@code pubkey} are pure userspace).
      */
-    private static String runCapture(String[] command, String stdin, boolean sudo) {
+    private String runCapture(String[] command, String stdin, boolean sudo) {
         String[] effective;
         if (sudo) {
             effective = new String[command.length + 1];
-            effective[0] = "sudo";
+            effective[0] = this.sudo;
             System.arraycopy(command, 0, effective, 1, command.length);
         } else {
             effective = command;
@@ -448,9 +500,23 @@ public class RealWgAdapter implements WgAdapter {
         }
         if (proc.exitValue() != 0) {
             LOG.warnf("%s exited with %d. stderr: %s", command[0], proc.exitValue(), stderr);
-            throw new WgException(command[0] + " exited " + proc.exitValue() + ": " + stderr.trim());
+            throw new WgException(command[0] + " exited " + proc.exitValue() + ": "
+                    + (sudo ? explain(command[0], stderr.trim()) : stderr.trim()));
         }
         return stdout;
+    }
+
+    /**
+     * sudo's own refusal names neither the command nor the fix — sudo-rs says
+     * "I'm sorry islandr. I'm afraid I can't do that" — and this text reaches
+     * the admin's screen. Only the last line counts: under ProtectSystem=strict
+     * classic sudo prints a harmless warning of its own ahead of a real error.
+     */
+    private static String explain(String command, String stderr) {
+        String last = stderr.substring(stderr.lastIndexOf('\n') + 1);
+        if (!last.startsWith("sudo:") && !last.startsWith("sudo-rs:")) return stderr;
+        return stderr + " — sudo refused to run " + command + " for the islandr user. Check its line "
+                + "in /etc/sudoers.d/islandr; see docs/install.md, \"Narrowing the wg grant\".";
     }
 
     private static String readStream(java.io.InputStream is) {

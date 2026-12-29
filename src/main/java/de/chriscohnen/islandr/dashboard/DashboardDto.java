@@ -35,7 +35,9 @@ public final class DashboardDto {
             List<TrafficPoint> trafficSeries,
             List<HostHealthDto.Point> hostSeries,
             // DNS queries per minute, oldest first — only drawn while dns is non-null.
-            List<Long> dnsSeries
+            List<Long> dnsSeries,
+            // ux-dashboard-operations: what needs a look, also under /dashboard/operations.
+            OperationsCheck.Result operations
     ) {}
 
     /** What the dashboard tiles poll between full loads — only the live parts. */

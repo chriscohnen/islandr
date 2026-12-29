@@ -2,12 +2,14 @@ import { defineComponent } from "vue";
 import { peerModalMixin, peerModalTemplate } from "/js/peerModal.js";
 import Avatar from "/js/Avatar.js";
 import { Icon } from "/js/Icons.js";
-import { t, locale, formatDate, formatDay } from "/js/i18n.js";
+import { t, locale, relativeTime, formatDate, formatDay } from "/js/i18n.js";
 import { onEscape, onSlashFocus } from "/js/keyboard.js";
 import { confirmDialog } from "/js/confirmDialog.js";
+import { useModalA11y } from "/js/modalA11y.js";
+import ActionMenu from "/js/ActionMenu.js";
 
 // User management. Each row gets a "+ Peer" button that opens the shared
-// peer-create modal. The full peer list across all users lives in PeersView.
+// peer-create modal, and a menu for everything else. The full peer list across all users lives in PeersView.
 export default defineComponent({
   name: "UsersView",
   props: {
@@ -15,7 +17,7 @@ export default defineComponent({
     googleWsAvailable: { type: Boolean, default: false },
   },
   mixins: [peerModalMixin],
-  components: { Avatar, Icon },
+  components: { Avatar, Icon, ActionMenu },
   data() {
     return {
       users: [],
@@ -34,8 +36,11 @@ export default defineComponent({
       nameInput: "",
       editingEmailId: null,
       emailInput: "",
-      editingPasswordId: null,
+      passwordUser: null,
       passwordInput: "",
+      passwordShown: false,
+      passwordSaving: false,
+      passwordError: null,
       // Access deadline (#53) — a dialog rather than an inline cell: the
       // consequences of setting it need saying where the date is chosen, and
       // that does not fit a table row.
@@ -90,10 +95,19 @@ export default defineComponent({
       return list;
     },
   },
+  watch: {
+    passwordUser(now, before) { this.dialogFocus(this._passwordA11y, now, before); },
+    restoreUser(now, before) { this.dialogFocus(this._restoreA11y, now, before); },
+    validUntilUser(now, before) { this.dialogFocus(this._validUntilA11y, now, before); },
+  },
   async mounted() {
+    this._passwordA11y = useModalA11y(this, "passwordPanel");
+    this._restoreA11y = useModalA11y(this, "restorePanel");
+    this._validUntilA11y = useModalA11y(this, "validUntilPanel");
     await this.load();
     this._offEscape = onEscape(() => {
-      if (this.restoreUser) this.closeRestoreDialog();
+      if (this.passwordUser) this.closePasswordDialog();
+      else if (this.restoreUser) this.closeRestoreDialog();
       else if (this.validUntilUser) this.closeValidUntilDialog();
       else if (this.gwsOpen) this.closeGwsDialog();
     });
@@ -105,6 +119,36 @@ export default defineComponent({
   },
   methods: {
     t(key, vars) { return t(key, vars); },
+
+    dialogFocus(a11y, now, before) {
+      if (now && !before) a11y?.onOpen();
+      else if (!now && before) a11y?.onClose();
+    },
+
+    menuFor(u) {
+      return [
+        { items: [
+          { key: "view", label: t("users.menu_view"), icon: "external-link",
+            to: { name: "my-access", query: { as: u.id, asName: u.displayName } } },
+          { key: "admin", label: u.isAdmin ? t("users.btn_revoke_admin") : t("users.btn_make_admin"),
+            icon: u.isAdmin ? "shield-off" : "shield" },
+          { key: "password", label: u.hasLocalPassword ? t("users.password_change") : t("users.password_set"),
+            icon: "key" },
+        ] },
+        { label: t("users.menu_offboarding"), items: [
+          { key: "enabled", label: u.enabled ? t("users.btn_disable") : t("users.btn_enable"),
+            icon: u.enabled ? "pause-circle" : "play-circle" },
+          { key: "valid-until", label: t("users.btn_valid_until"), icon: "clock" },
+        ] },
+        { items: [{ key: "delete", label: t("users.btn_delete"), icon: "trash", danger: true }] },
+      ];
+    },
+    runAction(key, u) {
+      return {
+        admin: this.toggleAdmin, password: this.openPasswordDialog, enabled: this.toggleEnabled,
+        "valid-until": this.startValidUntilEdit, delete: this.deleteUser,
+      }[key](u);
+    },
 
     usersSortBy(key) {
       if (this.usersSortKey === key) this.usersSortDir *= -1;
@@ -156,10 +200,15 @@ export default defineComponent({
       }
     },
 
-    async deleteUser(id) {
-      if (!await confirmDialog(t("users.confirm_delete"))) return;
+    async deleteUser(user) {
+      const devices = user.peerCount === 0 ? ""
+        : " " + t(user.peerCount === 1 ? "users.confirm_delete_devices_one" : "users.confirm_delete_devices_many",
+          { n: user.peerCount });
+      const ok = await confirmDialog(t("users.confirm_delete", { name: user.displayName }) + devices,
+        { title: t("users.confirm_delete_title"), confirmLabel: t("users.btn_delete") });
+      if (!ok) return;
       try {
-        const res = await fetch("/api/v1/users/" + id, { method: "DELETE" });
+        const res = await fetch("/api/v1/users/" + user.id, { method: "DELETE" });
         if (!res.ok) throw new Error("HTTP " + res.status);
         await this.load();
       } catch (e) {
@@ -167,15 +216,32 @@ export default defineComponent({
       }
     },
 
-    async toggleEnabled(user) {
-      if (user.enabled) return this.putEnabled(user, false, []);
-      // Switching a user back on does not switch their devices on: some were off before the
-      // lock. When there are switched-off devices the admin chooses; otherwise nothing to ask.
-      let off = [];
+    /** The user's devices, or null when they cannot be read right now. */
+    async devicesOf(user) {
       try {
         const res = await fetch("/api/v1/users/" + user.id + "/peers");
-        if (res.ok) off = (await res.json()).filter((p) => !p.enabled);
-      } catch (e) { /* the choice is an extra: enable the user alone */ }
+        return res.ok ? await res.json() : null;
+      } catch (e) {
+        return null;
+      }
+    },
+
+    async disableUser(user) {
+      const devices = await this.devicesOf(user);
+      const n = devices ? devices.filter((p) => p.enabled).length : null;
+      const which = n === null ? "unknown" : n === 0 ? "none" : n === 1 ? "one" : "many";
+      const ok = await confirmDialog(
+        t("users.confirm_disable", { name: user.displayName }) + " " + t("users.confirm_disable_devices_" + which, { n }),
+        { title: t("users.confirm_disable_title"), confirmLabel: t("users.btn_disable") });
+      if (ok) await this.putEnabled(user, false, []);
+    },
+
+    async toggleEnabled(user) {
+      if (user.enabled) return this.disableUser(user);
+      // Switching a user back on does not switch their devices on: some were off before the
+      // lock. When there are switched-off devices the admin chooses; otherwise nothing to ask,
+      // and when the devices cannot be read, the user alone is enabled.
+      const off = (await this.devicesOf(user) || []).filter((p) => !p.enabled);
       if (off.length === 0) return this.putEnabled(user, true, []);
       this.restoreUser = user;
       this.restorePeers = off;
@@ -380,42 +446,64 @@ export default defineComponent({
       }
     },
 
-    startPasswordEdit(u) {
-      this.editingPasswordId = u.id;
+    openPasswordDialog(u) {
+      this.passwordInput = "";
+      this.passwordShown = false;
+      this.passwordError = null;
+      this.passwordUser = u;
+    },
+    closePasswordDialog() {
+      this.passwordUser = null;
       this.passwordInput = "";
     },
-    cancelPasswordEdit() {
-      this.editingPasswordId = null;
-      this.passwordInput = "";
-    },
-    async savePassword(userId) {
-      this.error = null;
-      this.info = null;
+    async removePassword() {
+      const u = this.passwordUser;
+      this.closePasswordDialog(); // one dialog at a time: Escape in the question must not close two
+      const ok = await confirmDialog(t("users.confirm_password_remove", { name: u.displayName }),
+        { title: t("users.password_remove"), confirmLabel: t("users.password_remove") });
+      if (!ok) return;
       try {
-        const res = await fetch("/api/v1/users/" + userId + "/password", {
-          method: "PUT",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ password: this.passwordInput }),
-        });
-        if (!res.ok) {
-          const b = await res.text();
-          throw new Error("HTTP " + res.status + (b ? " — " + b.slice(0, 120) : ""));
-        }
-        const result = await res.json();
-        // session-revoke-on-password-change: a password change ends every
-        // other session of that account — invisible unless we say so, and
-        // an admin who doesn't realize they just signed someone out calls
-        // support.
-        if (result.sessionsRevoked > 0) {
-          this.info = t("users.password_sessions_revoked", { count: result.sessionsRevoked });
-        }
-        await this.load();
-        this.cancelPasswordEdit();
+        await this.putPassword(u, "");
       } catch (e) {
         this.error = t("users.error_password", { error: e.message });
       }
     },
+    async savePassword() {
+      this.passwordSaving = true;
+      this.passwordError = null;
+      try {
+        await this.putPassword(this.passwordUser, this.passwordInput);
+        this.closePasswordDialog();
+      } catch (e) {
+        this.passwordError = t("users.error_password", { error: e.message });
+      } finally {
+        this.passwordSaving = false;
+      }
+    },
+    async putPassword(user, password) {
+      this.error = null;
+      this.info = null;
+      const res = await fetch("/api/v1/users/" + user.id + "/password", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      if (!res.ok) {
+        const b = await res.text();
+        throw new Error("HTTP " + res.status + (b ? " — " + b.slice(0, 120) : ""));
+      }
+      const result = await res.json();
+      // session-revoke-on-password-change: a password change ends every
+      // other session of that account — invisible unless we say so, and
+      // an admin who doesn't realize they just signed someone out calls
+      // support.
+      if (result.sessionsRevoked > 0) {
+        this.info = t("users.password_sessions_revoked", { count: result.sessionsRevoked });
+      }
+      await this.load();
+    },
 
+    relativeTime(iso) { return relativeTime(iso); },
     formatDate(iso) { return formatDate(iso); },
     formatDay(iso) { return formatDay(iso); },
 
@@ -500,11 +588,45 @@ export default defineComponent({
       </div>
     </div>
 
+    <div v-if="passwordUser" class="modal-backdrop" @click.self="closePasswordDialog">
+      <div ref="passwordPanel" class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="passwordDialogTitle">
+        <div class="modal-header">
+          <h2 id="passwordDialogTitle">{{ t('users.password_title', { name: passwordUser.displayName }) }}</h2>
+        </div>
+        <form @submit.prevent="savePassword">
+          <div class="modal-body">
+            <div v-if="passwordError" class="error-banner">{{ passwordError }}</div>
+            <div class="field" style="margin-bottom: 0">
+              <label for="passwordInput">{{ t('users.password_new') }}</label>
+              <div class="input-reveal">
+                <input id="passwordInput" class="input" :type="passwordShown ? 'text' : 'password'" v-model="passwordInput"
+                       autocomplete="new-password" minlength="8" required aria-describedby="passwordHint" />
+                <button type="button" class="input-reveal-btn" @click="passwordShown = !passwordShown"
+                        :aria-label="passwordShown ? t('common.pw_hide') : t('common.pw_show')"
+                        :title="passwordShown ? t('common.pw_hide') : t('common.pw_show')">
+                  <Icon :name="passwordShown ? 'eye-off' : 'eye'" :size="16" />
+                </button>
+              </div>
+              <div id="passwordHint" class="field-hint">{{ t('users.password_hint') }}</div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button v-if="passwordUser.hasLocalPassword" type="button" class="btn btn-ghost modal-footer-left"
+                    :disabled="passwordSaving" @click="removePassword">{{ t('users.password_remove') }}</button>
+            <button type="button" class="btn btn-ghost" @click="closePasswordDialog">{{ t('common.cancel') }}</button>
+            <button type="submit" class="btn btn-primary" :disabled="passwordSaving || passwordInput.length < 8">
+              {{ t('common.save') }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <!-- user-enable-restores-peers: choose which switched-off devices come back with the user -->
     <div v-if="restoreUser" class="modal-backdrop" @click.self="closeRestoreDialog">
-      <div class="modal modal-sm">
+      <div ref="restorePanel" class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="restoreDialogTitle">
         <div class="modal-header">
-          <h2>{{ t('users.restore_title', { name: restoreUser.displayName }) }}</h2>
+          <h2 id="restoreDialogTitle">{{ t('users.restore_title', { name: restoreUser.displayName }) }}</h2>
           <button class="btn btn-ghost btn-sm" @click="closeRestoreDialog">✕</button>
         </div>
         <div class="modal-body">
@@ -515,7 +637,7 @@ export default defineComponent({
             <span>{{ p.name }}</span>
             <span class="mono muted" style="font-size: var(--text-xs)">{{ p.assignedIp }}</span>
             <span class="muted" style="margin-left: auto; font-size: var(--text-xs)">
-              {{ p.lastSeenAt ? t('users.restore_last_seen', { when: formatDate(p.lastSeenAt) }) : t('users.restore_never_seen') }}
+              {{ p.lastSeenAt ? t('users.restore_last_seen', { when: relativeTime(p.lastSeenAt) }) : t('users.restore_never_seen') }}
             </span>
           </label>
         </div>
@@ -534,9 +656,9 @@ export default defineComponent({
     <!-- Google Workspace Import Dialog -->
     <!-- Access deadline (#53) — same shape as the peer-level expiry in peerModal.js. -->
     <div v-if="validUntilUser" class="modal-backdrop" @click.self="closeValidUntilDialog">
-      <div class="modal modal-sm">
+      <div ref="validUntilPanel" class="modal modal-sm" role="dialog" aria-modal="true" aria-labelledby="validUntilDialogTitle">
         <div class="modal-header">
-          <h2>{{ t('users.valid_until_title', { name: validUntilUser.displayName }) }}</h2>
+          <h2 id="validUntilDialogTitle">{{ t('users.valid_until_title', { name: validUntilUser.displayName }) }}</h2>
           <button class="btn btn-ghost btn-sm" @click="closeValidUntilDialog">✕</button>
         </div>
         <div class="modal-body">
@@ -631,7 +753,17 @@ export default defineComponent({
     <div v-if="error" class="error-banner">{{ error }}</div>
     <div v-if="info" class="callout callout-info" style="margin-bottom: var(--space-4)"><div>{{ info }}</div></div>
 
-    <div v-if="loading" class="muted">{{ t('common.loading') }}</div>
+    <!-- Only for the first load: after an action in a row the table stays, and with it the
+         scroll position and the keyboard focus. -->
+    <div v-if="loading && users.length === 0" style="display: flex; flex-direction: column; gap: var(--space-3)">
+      <div v-for="i in 5" :key="i" style="display: flex; gap: var(--space-4); align-items: center">
+        <div class="skeleton" style="width: 32px; height: 32px; border-radius: var(--radius-full)"></div>
+        <div class="skeleton" style="flex: 2; height: 14px"></div>
+        <div class="skeleton" style="flex: 1; height: 14px"></div>
+        <div class="skeleton" style="width: 48px; height: 14px"></div>
+        <div class="skeleton" style="flex: 1; height: 14px"></div>
+      </div>
+    </div>
 
     <div v-else-if="users.length === 0" class="empty-state">
       <h2>{{ t('users.empty_title') }}</h2>
@@ -642,7 +774,8 @@ export default defineComponent({
       {{ t('users.empty_filtered', { query: quickFilter.trim() }) }}
     </div>
 
-    <table v-else class="table">
+    <div v-else class="table-wide">
+    <table class="table">
       <thead>
         <tr>
           <th @click="usersSortBy('name')" style="cursor: pointer; user-select: none; white-space: nowrap">
@@ -658,7 +791,7 @@ export default defineComponent({
             {{ t('users.th_peers') }} <span class="muted" style="font-size: 10px">{{ usersSortIcon('peerCount') }}</span>
           </th>
           <th>{{ t('users.th_created') }}</th>
-          <th></th>
+          <th class="table-actions"></th>
         </tr>
       </thead>
       <tbody>
@@ -775,47 +908,20 @@ export default defineComponent({
             </div>
           </td>
           <td>
-            <button class="btn btn-ghost btn-sm" @click="$router.push({ name: 'peers', query: {} })" style="font-family: var(--font-mono); padding: 2px 8px">
+            <button class="btn btn-ghost btn-sm" @click="$router.push({ name: 'peers', query: { user: u.id } })" style="font-family: var(--font-mono); padding: 2px 8px">
               <Icon name="peers" :size="13" />{{ u.peerCount }}
             </button>
           </td>
-          <td class="muted">{{ formatDate(u.createdAt) }}</td>
-          <td style="text-align: right">
-            <template v-if="editingPasswordId !== u.id">
-              <router-link
-                :to="{ name: 'my-access', query: { as: u.id, asName: u.displayName } }"
-                class="btn btn-ghost btn-sm">
-                <Icon name="external-link" :size="13" />{{ t('users.btn_view') }}
-              </router-link>
-              <button class="btn btn-ghost btn-sm" @click="toggleAdmin(u)">
-                <Icon :name="u.isAdmin ? 'shield-off' : 'shield'" :size="13" />
-                {{ u.isAdmin ? t('users.btn_revoke_admin') : t('users.btn_make_admin') }}
-              </button>
-              <button class="btn btn-ghost btn-sm" @click="toggleEnabled(u)">
-                <Icon :name="u.enabled ? 'pause-circle' : 'play-circle'" :size="13" />
-                {{ u.enabled ? t('users.btn_disable') : t('users.btn_enable') }}
-              </button>
-              <button class="btn btn-ghost btn-sm" @click="startValidUntilEdit(u)">
-                <Icon name="clock" :size="13" />{{ t('users.btn_valid_until') }}
-              </button>
-              <button class="btn btn-ghost btn-sm" @click="startPasswordEdit(u)"><Icon name="edit" :size="13" />{{ t('users.btn_password') }}</button>
-              <button class="btn btn-secondary btn-sm" @click="openCreatePeer(u.id)"><Icon name="peers" :size="13" />{{ t('users.btn_add_peer') }}</button>
-              <button class="btn btn-ghost btn-sm" @click="deleteUser(u.id)"><Icon name="trash" :size="13" />{{ t('users.btn_delete') }}</button>
-            </template>
-            <span v-else style="display: inline-flex; align-items: center; gap: var(--space-2); justify-content: flex-end">
-              <input class="input" type="password" style="width: 170px; height: 28px; font-size: var(--text-sm); padding: 0 8px"
-                     v-model="passwordInput"
-                     :placeholder="t('users.password_placeholder')"
-                     @keyup.enter="savePassword(u.id)"
-                     @keyup.escape="cancelPasswordEdit"
-                     autofocus />
-              <button @click="savePassword(u.id)" class="btn btn-primary btn-sm" style="height: 28px">✓</button>
-              <button @click="cancelPasswordEdit" class="btn btn-ghost btn-sm" style="height: 28px">✕</button>
-            </span>
+          <td class="muted" :title="formatDate(u.createdAt)">{{ relativeTime(u.createdAt) }}</td>
+          <td class="table-actions">
+            <button class="btn btn-secondary btn-sm" @click="openCreatePeer(u.id)">{{ t('users.btn_add_peer') }}</button>
+            <ActionMenu :label="t('users.more_actions', { name: u.displayName })" :groups="menuFor(u)"
+                        style="margin-left: var(--space-1)" @select="(key) => runAction(key, u)" />
           </td>
         </tr>
       </tbody>
     </table>
+    </div>
 
     <div class="page-header" style="margin-top: var(--space-8)">
       <h2 style="font-size: var(--text-lg); font-weight: 600; margin: 0">{{ t('users.create_title') }}</h2>

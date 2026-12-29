@@ -1,6 +1,7 @@
 package de.chriscohnen.islandr.proxy;
 
 import de.chriscohnen.islandr.auth.Auth;
+import de.chriscohnen.islandr.firewall.FirewallState;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
@@ -37,18 +38,26 @@ public class EnforcementResource {
      */
     public record BootTable(String handover, boolean filtering, Instant lastAttemptAt) {}
 
+    /**
+     * Whether the firewall took the last changes. While {@code failed}, the ruleset from
+     * {@code lastOkAt} is still active and a withdrawn grant may still be open (R-202).
+     */
+    public record Firewall(boolean failed, Instant lastOkAt) {}
+
     public record StatusResponse(
             String status,
             Instant lastReconcileAt,
             Instant lastProbeAt,
             String lastError,
             Runtime runtime,
-            BootTable bootTable) {}
+            BootTable bootTable,
+            Firewall firewall) {}
 
     @GET
     @Path("/status")
     public StatusResponse status(@Context ContainerRequestContext ctx) {
         Auth.requireAdmin(ctx);
+        FirewallState firewall = FirewallState.get();
         return new StatusResponse(
                 enforcement.state().name().toLowerCase(),
                 enforcement.lastReconcileAt(),
@@ -56,6 +65,7 @@ public class EnforcementResource {
                 enforcement.lastError(),
                 new Runtime(containerDetector.inContainer(), proxyMode.isSocket()),
                 new BootTable(bootTable.handover().name().toLowerCase(),
-                        bootTable.stillFiltering(), bootTable.lastAttemptAt()));
+                        bootTable.stillFiltering(), bootTable.lastAttemptAt()),
+                new Firewall(FirewallState.FAILED.equals(firewall.lastStatus), firewall.lastOkAt));
     }
 }

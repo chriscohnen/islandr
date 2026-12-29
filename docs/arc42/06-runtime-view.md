@@ -2,7 +2,7 @@
 
 ## 6.1 Peer Creation (Admin)
 
-Felix clicks "Peer erstellen" for a user. The system generates a keypair, assigns an IP, persists the peer, adds it to WireGuard, recomputes nftables, and returns the QR + `.conf` — exactly once.
+Felix clicks "Peer erstellen" for a user. The system generates a keypair, assigns an IP, persists the peer, adds it to WireGuard, and returns the QR + `.conf` — exactly once. nftables follows right after the commit (ADR-0037).
 
 ```mermaid
 sequenceDiagram
@@ -19,17 +19,16 @@ sequenceDiagram
     API->>DB: validate IP ∈ subnet AND not already used
     API->>DB: INSERT peer (publicKey, assignedIP, enabled=true)
     API->>WG: wg set wg0 peer <pubKey> allowed-ips <IP>/32
-    API->>NFT: recompute ruleset → nft -c -f → nft -f
-    NFT-->>API: applied
-    API->>DB: INSERT audit_log (actor, "peer.create", peer.id)
+    API->>DB: INSERT audit_log (actor, "peer.create", peer.id), COMMIT
     API-->>UI: 201 { peer, conf (string), qrPng (base64) }
+    API-)NFT: in the background: recompute ruleset → nft -c -f → nft -f
     UI->>Felix: QR + .conf + amber "nur jetzt sichtbar" banner
     Note over Felix,UI: Private key is in the response body only.<br/>It is never stored (retention=never default).
 ```
 
 ## 6.2 ACL Change → Atomic nftables Reload
 
-Felix edits grants in the ACL matrix. Cells turn amber (dirty). He clicks "Änderungen anwenden". The system recomputes the full ruleset, validates it, and either applies it atomically or returns the nft error.
+Felix edits grants in the ACL matrix. Cells turn amber (dirty). He clicks "Änderungen anwenden". The system saves the grants and answers. Then it recomputes the full ruleset in the background, validates it, and either applies it atomically or keeps the old one and shows the nft error (ADR-0037).
 
 ```mermaid
 sequenceDiagram
@@ -37,25 +36,32 @@ sequenceDiagram
     participant UI as ACL Matrix
     participant API as Islandr Backend
     participant DB as Database
+    participant FW as firewall-apply (one worker thread)
     participant NFT as nftables (nft CLI)
 
     Felix->>UI: toggles role grants (cells turn amber)
     Felix->>UI: clicks "Änderungen anwenden"
-    UI->>API: PUT /api/v1/roles/{id}/grants [{ resourceId, allPorts, portIds }]
-    API->>DB: UPDATE role_resource_grants (full replace)
-    API->>DB: load all enabled peers with users, roles, grants
-    API->>API: build ruleset:<br/>one accept rule per (peer.ip, resource.ip, transport, port)
-    API->>NFT: write temp file, nft -c -f <tempfile>
+    UI->>API: PUT /api/v1/acl/matrix { grants: [{ roleId, resourceId, allPorts, portIds }] }
+    API->>DB: UPDATE grants (full replace), INSERT audit_log, COMMIT
+    API-)FW: something changed
+    API-->>UI: 200 — saved
+    Note over FW: changes arriving while it is busy<br/>are applied together in the next run
+    FW->>DB: short transaction: load all enabled peers with users, roles, grants
+    FW->>FW: build ruleset:<br/>one accept rule per (peer.ip, resource.ip, transport, port)
+    FW->>NFT: write temp file, nft -c -f <tempfile> (no transaction open)
     alt validation ok
-        API->>NFT: nft -f <tempfile>
-        NFT-->>API: applied
-        API->>DB: INSERT audit_log (actor, "grant.update", role.id)
-        API-->>UI: 200 { lastReloadAt }
-        UI->>Felix: "Ruleset gültig · zuletzt aktualisiert vor 0 Sekunden"
+        FW->>NFT: nft -f <tempfile>
+        NFT-->>FW: applied
+        Note over NFT: open connections are checked<br/>against the new grants once (ADR-0036)
+        FW->>DB: status OK, rule count, INSERT audit_log "firewall.apply_ok"
     else validation fails
-        API-->>UI: 422 { nftError: "..." }
-        UI->>Felix: red banner with nft stderr (rules unchanged)
+        FW->>DB: status FAILED with nft stderr (rules unchanged),<br/>INSERT audit_log "firewall.apply_failed", webhook
+        Note over FW: tried again every hour,<br/>webhook repeated while it still fails
+    else unexpected error, e.g. database locked
+        FW->>DB: status FAILED with the error, next try after 30 s
     end
+    UI->>API: GET /api/v1/firewall { applying, status, stderr, … }
+    UI->>Felix: "Wird angewendet …", then the outcome<br/>(a failure as a banner on every admin page)
 ```
 
 ## 6.3 End User Adds a Device
@@ -249,8 +255,8 @@ sequenceDiagram
             KEY->>EXT: authenticated request, key recorded as used
             EXT->>SVC: disable user, cascade to their peers
             SVC->>WG: withdrawPeerAccess — remove each peer from the interface
-            SVC->>FW: recompute and reload the ruleset
             SVC->>AUD: user.disable + peer.disable per peer, actor = the key
+            SVC-)FW: after the commit: recompute and reload the ruleset
             EXT-->>INT: 200 { enabled: false, peersDisabled: n }
         end
     end

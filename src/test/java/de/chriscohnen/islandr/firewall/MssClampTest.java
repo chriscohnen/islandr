@@ -17,7 +17,7 @@ class MssClampTest {
         String text = builder.build().rulesetText();
         int clampIn = text.indexOf("islandr:mss-clamp in v4");
         int clampOut = text.indexOf("islandr:mss-clamp out v6");
-        int conntrack = text.indexOf("ct state established,related accept");
+        int conntrack = text.indexOf("ct state related accept");
         assertThat(clampIn).isPositive();
         assertThat(clampOut).isPositive();
         assertThat(clampIn).isLessThan(conntrack);

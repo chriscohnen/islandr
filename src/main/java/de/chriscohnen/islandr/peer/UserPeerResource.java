@@ -47,8 +47,8 @@ public class UserPeerResource {
                            @Valid PeerDto.CreateRequest body) {
         AuthContext a = Auth.requireAdmin(ctx);
         PeerDto.CreateResponse out = peers.createForUser(userId, body);
-        // nftables recompute happens inside createForUser as part of the
-        // try/compensate saga — do not call recomputeFromHook() here again.
+        // createForUser asks for the nftables apply itself — do not call
+        // recomputeFromHook() here again.
         audit.logCreate(a.principal(), "peer.create", "Peer:" + out.peer().name() + " (" + out.peer().id() + ")",
                 Map.of(
                         "name", out.peer().name(),

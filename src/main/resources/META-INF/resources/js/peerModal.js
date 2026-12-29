@@ -692,7 +692,7 @@ export const peerModalMixin = {
 export const peerModalTemplate = `
   <div v-if="modalMode" class="modal-backdrop" @click.self="closeModal">
 
-    <div v-if="modalMode === 'create'" class="modal">
+    <div v-if="modalMode === 'create'" class="modal" role="dialog" aria-modal="true">
       <div class="modal-header">
         <h2>{{ t('peer.create_title') }}</h2>
         <button class="btn btn-ghost btn-sm" @click="closeModal">✕</button>
@@ -842,7 +842,7 @@ export const peerModalTemplate = `
       </form>
     </div>
 
-    <div v-else-if="modalMode === 'edit'" class="modal">
+    <div v-else-if="modalMode === 'edit'" class="modal" role="dialog" aria-modal="true">
       <div class="modal-header">
         <h2>{{ t('peer.edit_title') }}</h2>
         <button class="btn btn-ghost btn-sm" @click="closeModal">✕</button>

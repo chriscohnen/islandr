@@ -115,6 +115,34 @@ check_psk_dir() {
   printf '  https://github.com/chriscohnen/islandr/blob/main/docs/install.md#preshared-keys-on-ubuntu-2604\n'
 }
 
+# Since 1.8.0 peer changes can go through /usr/local/libexec/islandr-wg, which
+# checks every argument, instead of the sudoers line `wg set <iface> *`, which
+# also lets the service point wg at any root-only key file (ADR-0011). An update
+# touches nothing under /etc, so both directions need a word: a hub that still
+# has the wide line, and one that no longer has it but now runs a version that
+# needs it. $1 is the version now installed, empty after a rollback — the
+# backup does not say which version it is.
+check_wg_grant() {
+  local version="${1#v}" sudoers=/etc/sudoers.d/islandr
+  local wide='^[^#]*NOPASSWD: *[^ ]*/wg set [^ ]+ \*'
+  [[ -f "$sudoers" ]] || return 0
+  if [[ -n "$version" && "$(printf '%s\n' "$version" 1.8.0 | sort -V | head -1)" == 1.8.0 ]]; then
+    grep -qE "$wide" "$sudoers" || return 0
+    printf '\nNOTE: the sudo rights of the islandr user can be narrower on this host.\n'
+    printf '  /etc/sudoers.d/islandr allows "wg set" with any arguments. Everything keeps\n'
+    printf '  working as it is, but since 1.8.0 a helper can check them first. Switching\n'
+    printf '  takes a minute:\n'
+    printf '  https://github.com/chriscohnen/islandr/blob/main/docs/install.md#narrowing-the-wg-grant\n'
+    return 0
+  fi
+  grep -qE "$wide" "$sudoers" && return 0
+  grep -q '/islandr-wg set ' "$sudoers" || return 0
+  printf '\nWARNING: a version older than 1.8.0 cannot change peers on this host.\n'
+  printf '  /etc/sudoers.d/islandr only allows the helper islandr-wg, which 1.8.0 introduced.\n'
+  printf '  If the version now installed is older, give it back its own line:\n'
+  printf '  https://github.com/chriscohnen/islandr/blob/main/docs/install.md#narrowing-the-wg-grant\n'
+}
+
 # update.sh updates the binary, never itself — a copy kept in a home
 # directory (the documented way to run it) drifts from the one each new
 # release ships, silently missing whatever checks a newer copy learned.
@@ -226,6 +254,7 @@ if [[ "${1:-}" == "--rollback" ]]; then
   info "Previous binary and database restored."
   if start_and_settle; then
     printf '\nRolled back. %s is running the previous version.\n' "$SERVICE"
+    check_wg_grant ""
     exit 0
   fi
   diagnose
@@ -387,6 +416,7 @@ if ! $SHOULD_RUN; then
   check_boot_firewall
   check_psk_dir
   check_sudo_rs
+  check_wg_grant "$TARGET"
   exit 0
 fi
 
@@ -397,6 +427,7 @@ if start_and_settle; then
   check_boot_firewall
   check_psk_dir
   check_sudo_rs
+  check_wg_grant "$TARGET"
   exit 0
 fi
 
@@ -409,6 +440,7 @@ restore_backups
 if start_and_settle; then
   printf '\nRolled back. The previous version is running again; %s was NOT applied.\n' "$TARGET"
   printf 'The failed binary is gone; re-download it to investigate.\n'
+  check_wg_grant ""
   exit 1
 fi
 diagnose

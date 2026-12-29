@@ -50,13 +50,17 @@ import java.util.stream.Collectors;
  *   chain forward {
  *     type filter hook forward priority 0; policy drop;
  *     iifname != "wg0" oifname != "wg0" accept comment "islandr:not-wg-traffic, leave to host"
- *     ct state established,related accept comment "islandr:conntrack return traffic"
+ *     ct state related accept comment "islandr:conntrack related"
+ *     ct state established ct direction reply ct mark 0x00000001 drop comment "islandr:access withdrawn"
+ *     ct state established ct direction reply accept comment "islandr:conntrack return traffic"
+ *     ct state established ct mark 0x5f3a91c2 accept comment "islandr:checked against these grants"
+ *     ct state established ct mark set 0x00000001 comment "islandr:check again after a change"
  *     ct state invalid drop comment "islandr:conntrack invalid"
  *
  *     # IPv4 accept rule
- *     iifname "wg0" ip saddr 10.8.0.5 ip daddr 10.20.0.5 tcp dport 3389 accept comment "..."
+ *     iifname "wg0" ip saddr 10.8.0.5 ip daddr 10.20.0.5 tcp dport 3389 ct mark set 0x5f3a91c2 accept comment "..."
  *     # IPv6 accept rule
- *     iifname "wg0" ip6 saddr fd11::5 ip6 daddr fd11::50 tcp dport 3389 accept comment "..."
+ *     iifname "wg0" ip6 saddr fd11::5 ip6 daddr fd11::50 tcp dport 3389 ct mark set 0x5f3a91c2 accept comment "..."
  *   }
  * }
  * </pre>
@@ -445,12 +449,13 @@ public class RuleBuilder {
         sb.append(String.format(
                 "    iifname != \"%s\" oifname != \"%s\" accept comment \"islandr:not-wg-traffic, leave to host\"\n",
                 wgInterface, wgInterface));
-        sb.append("    ct state established,related accept comment \"islandr:conntrack return traffic\"\n");
+        String mark = markFor(new ArrayList<>(rulesByKey.values()).hashCode());
+        sb.append(establishedRules(mark));
         sb.append("    ct state invalid drop comment \"islandr:conntrack invalid\"\n");
         if (!rulesByKey.isEmpty()) {
             sb.append('\n');
             for (String rule : rulesByKey.values()) {
-                sb.append(rule).append('\n');
+                sb.append(markAccept(rule, mark)).append('\n');
             }
         }
         sb.append("  }\n");
@@ -691,7 +696,7 @@ public class RuleBuilder {
      * mss-clamp: caps the MSS of every TCP SYN that crosses the WireGuard
      * interface, both directions, to what the tunnel carries — whatever the
      * destination (partner network, internal resource, full tunnel). They come
-     * <b>before</b> {@code ct state established,related accept}: the SYN-ACK of
+     * <b>before</b> the {@code ct state} accepts: the SYN-ACK of
      * a connection a peer opened is already {@code established} to conntrack
      * and would pass the clamp otherwise. Separate IPv4 and IPv6 rules because
      * the headers differ by 20 bytes. {@code rt mtu} would not do: towards the
@@ -713,22 +718,41 @@ public class RuleBuilder {
         return sb.toString();
     }
 
-    private String emptyTable() {
-        return BANNER + "\n"
-                + "add table inet islandr\n"
-                + "flush table inet islandr\n"
-                + "table inet islandr {\n"
-                + "  chain forward {\n"
-                + "    type filter hook forward priority -1; policy drop;\n"
-                + "\n"
-                + mssClampRules()
-                + String.format(
-                        "    iifname != \"%s\" oifname != \"%s\" accept comment \"islandr:not-wg-traffic, leave to host\"\n",
-                        wgInterface, wgInterface)
-                + "    ct state established,related accept comment \"islandr:conntrack return traffic\"\n"
-                + "    ct state invalid drop comment \"islandr:conntrack invalid\"\n"
-                + "  }\n"
-                + "}\n";
+    /** Mark of a connection no current grant covers; its replies are dropped too (ADR-0036). */
+    static final String WITHDRAWN_MARK = "0x00000001";
+
+    /**
+     * The connection mark this set of grants puts on what it accepts. Derived from the rules
+     * themselves, so an unchanged ruleset keeps its text and its connections their fast path.
+     * 0 is an unmarked connection and 1 a withdrawn one, so neither is ever handed out.
+     */
+    static String markFor(int rulesHash) {
+        return String.format("0x%08x", rulesHash == 0 || rulesHash == 1 ? rulesHash + 2 : rulesHash);
+    }
+
+    /** Lets a grant rule mark what it accepts. The accept is always the rule's last line; an egress log line precedes it. */
+    static String markAccept(String rule, String mark) {
+        int line = rule.lastIndexOf('\n') + 1;
+        int comment = rule.indexOf(" comment \"", line);
+        if (comment < 0 || !rule.substring(line, comment).endsWith(" accept")) return rule;
+        int at = comment - " accept".length();
+        return rule.substring(0, at) + " ct mark set " + mark + rule.substring(at);
+    }
+
+    /**
+     * Withdrawing a grant ends the connections it allowed (ADR-0036). Accepting everything
+     * {@code established} would let an open RDP or SSH session outlive its grant. Instead a
+     * connection is waved through only while it carries the mark of the current grants; after a
+     * change its next packet from the client runs past the grant rules once. Still granted: it
+     * gets the new mark and never notices. Not granted: it keeps {@link #WITHDRAWN_MARK}, the
+     * chain's policy drops it and the first rule here drops the replies.
+     */
+    private static String establishedRules(String mark) {
+        return "    ct state related accept comment \"islandr:conntrack related\"\n"
+                + "    ct state established ct direction reply ct mark " + WITHDRAWN_MARK + " drop comment \"islandr:access withdrawn\"\n"
+                + "    ct state established ct direction reply accept comment \"islandr:conntrack return traffic\"\n"
+                + "    ct state established ct mark " + mark + " accept comment \"islandr:checked against these grants\"\n"
+                + "    ct state established ct mark set " + WITHDRAWN_MARK + " comment \"islandr:check again after a change\"\n";
     }
 
     /** All assigned IPs for a peer: IPv4 always first (if present), IPv6 second (if present). */

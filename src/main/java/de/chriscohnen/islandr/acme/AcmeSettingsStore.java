@@ -77,7 +77,9 @@ class AcmeSettingsStore {
         return settingsSvc.get().acmeDomain;
     }
 
-    record DnsChallengeConfig(String challengeType, String provider, String apiToken) {}
+    /** {@code challengeName}: where the provider writes the check record instead of
+     *  {@code _acme-challenge.<domain>}; null when nothing is delegated. */
+    record DnsChallengeConfig(String challengeType, String provider, String apiToken, String challengeName) {}
 
     /** Same transactional-read rule as {@link #domain()} above — a plain
      *  {@code settingsSvc.get()} risks the stale request-scoped-session read
@@ -87,7 +89,7 @@ class AcmeSettingsStore {
         Settings s = settingsSvc.get();
         String token = s.acmeDnsApiToken == null ? null
                 : (encSvc.isEncrypted(s.acmeDnsApiToken) ? encSvc.decrypt(s.acmeDnsApiToken) : s.acmeDnsApiToken);
-        return new DnsChallengeConfig(s.acmeChallengeType, s.acmeDnsProvider, token);
+        return new DnsChallengeConfig(s.acmeChallengeType, s.acmeDnsProvider, token, s.acmeDnsChallengeName);
     }
 
     /** "manual" DNS-01 provider (no API automation) pending state — the TXT
@@ -219,6 +221,7 @@ class AcmeSettingsStore {
             s.acmeChallengeType = "http-01";
             s.acmeDnsProvider = null;
             s.acmeDnsApiToken = null;
+            s.acmeDnsChallengeName = null;
         }
         s.updatedAt = Instant.now();
         s.updatedBy = actor;

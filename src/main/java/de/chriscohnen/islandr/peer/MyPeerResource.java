@@ -343,7 +343,7 @@ public class MyPeerResource {
                 null, null, null, // lat/lng/locationLabel — site-only, n/a for self-service client peers
                 validateSelfServiceEdge(userId, body.edgeHubId()));
         PeerDto.CreateResponse out = peers.createForUser(userId, req);
-        // nftables recompute happens inside createForUser (saga step 2).
+        // createForUser asks for the nftables apply itself.
         audit.logCreate(a.principal(), "peer.create", "Peer:" + out.peer().name() + " (" + out.peer().id() + ")",
                 Map.of(
                         "name", out.peer().name(),

@@ -17,6 +17,8 @@ public final class OidcProviderDto {
             boolean enabled,
             String clientId,
             boolean clientSecretSet,
+            // The hub signs in with a certificate, so a missing secret is no gap (entra-cert-auth).
+            boolean certificateInUse,
             String tenantId,
             String allowedDomains,
             Instant updatedAt,
@@ -34,6 +36,7 @@ public final class OidcProviderDto {
                     p.enabled,
                     p.clientId,
                     p.clientSecret != null && !p.clientSecret.isBlank(),
+                    ClientAuth.usesCertificate(p),
                     p.tenantId,
                     p.allowedDomains,
                     p.updatedAt,

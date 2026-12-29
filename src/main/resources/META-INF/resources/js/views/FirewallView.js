@@ -15,10 +15,14 @@ export default defineComponent({
       error: null,
       resyncing: false,
       resyncInfo: null,
+      pollTimer: null,
     };
   },
   async mounted() {
     await this.load();
+  },
+  unmounted() {
+    clearTimeout(this.pollTimer);
   },
   computed: { _lang() { return locale.current; } },
   methods: {
@@ -35,6 +39,20 @@ export default defineComponent({
       } finally {
         this.loading = false;
       }
+      this.followApply();
+    },
+    // A saved change reaches the kernel in the background (ADR-0037). While one is on its way,
+    // look again every second until the page shows the outcome.
+    followApply() {
+      clearTimeout(this.pollTimer);
+      if (!this.data || !this.data.applying) return;
+      this.pollTimer = setTimeout(async () => {
+        try {
+          const res = await fetch("/api/v1/firewall");
+          if (res.ok) this.data = await res.json();
+        } catch { /* the next round, or the reload button, tells */ }
+        this.followApply();
+      }, 1000);
     },
     async resync() {
       this.resyncing = true;
@@ -44,9 +62,11 @@ export default defineComponent({
         const res = await fetch("/api/v1/firewall/resync", { method: "POST" });
         if (!res.ok) throw new Error("HTTP " + res.status);
         this.data = await res.json();
-        this.resyncInfo = this.data.status === "ok"
+        this.resyncInfo = this.data.applying ? null
+            : this.data.status === "ok"
             ? t("firewall.resync_ok", { n: this.data.ruleCount })
             : t("firewall.resync_fail");
+        this.followApply();
       } catch (e) {
         this.error = t("firewall.error_resync", { error: e.message });
       } finally {
@@ -59,6 +79,21 @@ export default defineComponent({
       if (s === "ok") return t("firewall.status_ok");
       if (s === "failed") return t("firewall.status_fail");
       return t("firewall.status_never");
+    },
+    driftBadge(s) {
+      if (s === "unchanged") return "badge-success";
+      if (s === "changed") return "badge-warning";
+      return "badge-neutral";
+    },
+    // "chain byhand" -> the command that removes it
+    deleteCommand(f) {
+      const [kind, name] = f.split(" ");
+      return `sudo nft delete ${kind} inet islandr ${name}`;
+    },
+    driftText(d) {
+      if (d.tableMissing) return t("firewall.drift_table_missing");
+      if (!d.rulesAdded && !d.rulesMissing) return d.foreign.length ? "" : t("firewall.drift_other");
+      return t("firewall.drift_rules", { added: d.rulesAdded, missing: d.rulesMissing });
     },
     statusBadge(s) {
       if (s === "ok") return "badge-success";
@@ -103,16 +138,30 @@ export default defineComponent({
       <a href="https://github.com/chriscohnen/islandr/blob/main/docs/install.md" target="_blank" rel="noopener" style="display: inline-block; margin-top: var(--space-2)">{{ t('firewall.foreign_unchecked_link') }}</a>
     </div>
 
+    <div v-if="data && data.drift && data.drift.state === 'changed'" class="callout callout-warning" style="margin-bottom: var(--space-4)">
+      <div>
+        <strong>{{ t('firewall.drift_title') }}</strong>
+        {{ driftText(data.drift) }}
+        <div v-if="data.drift.foreign.length" style="margin-top: var(--space-2)">
+          {{ t('firewall.drift_foreign') }}
+          <div v-for="f in data.drift.foreign" :key="f" style="font-family: var(--font-mono); font-size: var(--text-xs)">{{ deleteCommand(f) }}</div>
+        </div>
+        <div style="margin-top: var(--space-2)">{{ t('firewall.drift_body') }} <span style="font-family: var(--font-mono)">sudo nft list table inet islandr</span></div>
+      </div>
+    </div>
+
     <div v-if="loading && !data" class="muted">{{ t('common.loading') }}</div>
 
     <div v-else-if="data">
       <div class="card card-pad" style="margin-bottom: var(--space-5)">
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-4)">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-4)">
           <div>
             <div class="section-label" style="color: var(--fg3); margin-bottom: var(--space-2)">{{ t('firewall.status') }}</div>
             <div>
-              <span :class="['badge', statusBadge(data.status)]">{{ statusLabel(data.status) }}</span>
+              <span v-if="data.applying" class="badge badge-info" role="status">{{ t('firewall.status_applying') }}</span>
+              <span v-else :class="['badge', statusBadge(data.status)]">{{ statusLabel(data.status) }}</span>
             </div>
+            <div v-if="data.applying" style="margin-top: var(--space-2); font-size: var(--text-xs); color: var(--fg3)">{{ t('firewall.applying_hint') }}</div>
           </div>
           <div>
             <div class="section-label" style="color: var(--fg3); margin-bottom: var(--space-2)">{{ t('firewall.rules') }}</div>
@@ -131,6 +180,11 @@ export default defineComponent({
               <span v-if="data.lastAttemptAt" :title="formatDate(data.lastAttemptAt)">{{ relativeTime(data.lastAttemptAt) }}</span>
               <span v-else>—</span>
             </div>
+          </div>
+          <div v-if="data.drift">
+            <div class="section-label" style="color: var(--fg3); margin-bottom: var(--space-2)">{{ t('firewall.drift') }}</div>
+            <div><span :class="['badge', driftBadge(data.drift.state)]">{{ t('firewall.drift_' + data.drift.state) }}</span></div>
+            <div v-if="data.drift.checkedAt" :title="formatDate(data.drift.checkedAt)" style="margin-top: var(--space-2); font-size: var(--text-xs); color: var(--fg3)">{{ t('firewall.drift_checked', { time: relativeTime(data.drift.checkedAt) }) }}</div>
           </div>
         </div>
       </div>

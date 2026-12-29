@@ -113,7 +113,9 @@ public class SiteResource {
                         "gatewayPeerId", after.gatewayPeerId == null ? "" : after.gatewayPeerId,
                         "edgeHubId", after.edgeHubId == null ? "" : after.edgeHubId,
                         "kind", after.kind));
-        if (wasExternal != after.isExternal() || (after.isExternal() && !cidrsBefore.equals(after.allCidrs()))) {
+        // The ranges are rule text for every kind of network: an external one is masqueraded by
+        // them, and a whole-network grant opens exactly them.
+        if (wasExternal != after.isExternal() || !cidrsBefore.equals(after.allCidrs())) {
             rulesets.recomputeFromHook();
         }
         return sites.toResponse(after, (int) Resource.count("siteId", id));
@@ -127,10 +129,10 @@ public class SiteResource {
         Map<String, Object> beforeMap = Map.of(
                 "name", before.name, "cidr", before.cidr,
                 "description", before.description == null ? "" : before.description);
-        boolean wasExternal = before.isExternal();
         sites.delete(id);
         audit.logDelete(a.principal(), "site.delete", "Site:" + before.name + " (" + id + ")", beforeMap);
-        if (wasExternal) rulesets.recomputeFromHook();
+        // Cascade kills the network grants; their rules need to vanish too.
+        rulesets.recomputeFromHook();
         return Response.noContent().build();
     }
 }

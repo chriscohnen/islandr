@@ -124,12 +124,15 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
         DashboardDto.SetupStatus.class,
         DashboardDto.AuditEntry.class,
         DashboardDto.PeerEntry.class,
+        de.chriscohnen.islandr.dashboard.OperationsCheck.Result.class,
+        de.chriscohnen.islandr.dashboard.OperationsCheck.Item.class,
 
         HostHealthDto.Snapshot.class,
 
         FirewallDto.Response.class,
         de.chriscohnen.islandr.firewall.ForeignForwardCheck.Result.class,
         de.chriscohnen.islandr.firewall.ForeignForwardCheck.Chain.class,
+        de.chriscohnen.islandr.firewall.RulesetDriftCheck.Result.class,
 
         AuditDto.Response.class,
 

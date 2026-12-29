@@ -68,6 +68,21 @@ public class UserAccessService {
     }
 
     /**
+     * Deletes every device of {@code userId}, off the interface first, and returns their names.
+     * To be called before the user row goes (BR-044): the foreign key would remove the peer rows
+     * as well, but without {@code wg.removePeer}, and with the rows the keys are forgotten. A
+     * removal that fails now is remembered and retried, so an unreachable proxy does not stop
+     * the user from being deleted.
+     */
+    @Transactional
+    public List<String> deleteDevices(String userId) {
+        List<Peer> all = Peer.list("userId", userId);
+        List<String> names = all.stream().map(p -> p.name).toList();
+        for (Peer p : all) peers.delete(p.id);
+        return names;
+    }
+
+    /**
      * Switches the chosen peers of {@code userId} back on and returns the ones that were
      * actually off. The admin picks them: the cascade above cannot tell a peer it switched
      * off from one that was off already, so nothing is restored on its own.

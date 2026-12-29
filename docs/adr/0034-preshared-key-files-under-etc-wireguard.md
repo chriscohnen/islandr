@@ -1,6 +1,6 @@
 # ADR-0034 — Preshared-key files are written under /etc/wireguard
 
-**Status:** Accepted (implemented in 1.2.0)
+**Status:** Accepted (implemented in 1.2.0) — since 1.8.0 a native hub with the `islandr-wg` helper writes no key file, see the 1.8.0 amendment of [ADR-0011](0011-process-privilege-model.md); the proxy and hubs without the helper still do
 **Date:** 2026-10-23
 **Deciders:** Christian Cohnen
 **Relates to:** [ADR-0011](0011-process-privilege-model.md) (the sudo scope, unchanged by this), [ADR-0012](0012-docker-socket-proxy.md) (the proxy, which has the same problem), [ADR-0030](0030-wireguard-config-file-ownership.md) (Islandr does not write `<iface>.conf` — still true), [ADR-0033](0033-what-1-0-promises.md) (the on-disk layout is part of the promise)

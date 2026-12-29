@@ -210,7 +210,7 @@ export default defineComponent({
     </table>
 
     <div v-if="modal" class="modal-backdrop" @click.self="closeModal">
-      <div class="modal">
+      <div class="modal" role="dialog" aria-modal="true">
         <div class="modal-header">
           <h2>{{ modal === 'create' ? t('roles.modal_create') : t('roles.modal_edit') }}</h2>
           <button class="btn btn-ghost btn-sm" @click="closeModal">✕</button>
@@ -238,7 +238,7 @@ export default defineComponent({
     </div>
 
     <div v-if="membersModal" class="modal-backdrop" @click.self="closeMembers">
-      <div class="modal">
+      <div class="modal" role="dialog" aria-modal="true">
         <div class="modal-header">
           <h2>{{ t('roles.field_users') }} "{{ membersModal.name }}"</h2>
           <button class="btn btn-ghost btn-sm" @click="closeMembers">✕</button>

@@ -146,8 +146,6 @@ io.quarkus:quarkus-ide-launcher 3.40.1.2
   Licence: Apache License, Version 2.0
 io.quarkus:quarkus-jackson 3.40.1.2
   Licence: Apache License, Version 2.0
-io.quarkus:quarkus-jdbc-postgresql 3.40.1.2
-  Licence: Apache License, Version 2.0
 io.quarkus:quarkus-jsonp 3.40.1.2
   Licence: Apache License, Version 2.0
 io.quarkus:quarkus-mutiny 3.40.1.2
@@ -382,8 +380,6 @@ org.osgi:org.osgi.util.promise 1.0.0
   Licence: Apache License, Version 2.0
 org.osgi:osgi.annotation 8.1.0
   Licence: Apache License, Version 2.0
-org.postgresql:postgresql 42.7.13
-  Licence: The 2-Clause BSD License
 org.reactivestreams:reactive-streams 1.0.4
   Licence: MIT-0
 org.slf4j:slf4j-api 2.0.18
@@ -3145,7 +3141,7 @@ You may obtain a copy of the License at:
 
 http://www.apache.org/licenses/LICENSE-2.0
 
-=== Used by: io.quarkus.arc:arc, io.quarkus.resteasy.reactive:resteasy-reactive-common-types, io.quarkus.resteasy.reactive:resteasy-reactive-common, io.quarkus.resteasy.reactive:resteasy-reactive-jackson, io.quarkus.resteasy.reactive:resteasy-reactive-vertx, io.quarkus.resteasy.reactive:resteasy-reactive, io.quarkus.vertx.utils:quarkus-vertx-utils, io.quarkus:quarkus-agroal, io.quarkus:quarkus-arc, io.quarkus:quarkus-bootstrap-runner, io.quarkus:quarkus-caffeine, io.quarkus:quarkus-classloader-commons, io.quarkus:quarkus-core, io.quarkus:quarkus-credentials, io.quarkus:quarkus-datasource-common, io.quarkus:quarkus-datasource, io.quarkus:quarkus-development-mode-spi, io.quarkus:quarkus-devservices, io.quarkus:quarkus-flyway, io.quarkus:quarkus-hibernate-orm-panache-common, io.quarkus:quarkus-hibernate-orm-panache, io.quarkus:quarkus-hibernate-orm, io.quarkus:quarkus-hibernate-validator, io.quarkus:quarkus-ide-launcher, io.quarkus:quarkus-jackson, io.quarkus:quarkus-jdbc-postgresql, io.quarkus:quarkus-jsonp, io.quarkus:quarkus-mutiny, io.quarkus:quarkus-narayana-jta, io.quarkus:quarkus-netty, io.quarkus:quarkus-panache-common, io.quarkus:quarkus-panache-hibernate-common, io.quarkus:quarkus-rest-common, io.quarkus:quarkus-rest-jackson-common, io.quarkus:quarkus-rest-jackson, io.quarkus:quarkus-rest, io.quarkus:quarkus-scheduler-api, io.quarkus:quarkus-scheduler-common, io.quarkus:quarkus-scheduler-kotlin, io.quarkus:quarkus-scheduler-spi, io.quarkus:quarkus-scheduler, io.quarkus:quarkus-security-runtime-spi, io.quarkus:quarkus-smallrye-context-propagation, io.quarkus:quarkus-tls-registry-spi, io.quarkus:quarkus-tls-registry, io.quarkus:quarkus-transaction-annotations, io.quarkus:quarkus-value-registry, io.quarkus:quarkus-vertx-http, io.quarkus:quarkus-vertx-latebound-mdc-provider, io.quarkus:quarkus-vertx, io.quarkus:quarkus-virtual-threads, io.quarkus:quarkus-websockets-next-kotlin, io.quarkus:quarkus-websockets-next-spi, io.quarkus:quarkus-websockets-next
+=== Used by: io.quarkus.arc:arc, io.quarkus.resteasy.reactive:resteasy-reactive-common-types, io.quarkus.resteasy.reactive:resteasy-reactive-common, io.quarkus.resteasy.reactive:resteasy-reactive-jackson, io.quarkus.resteasy.reactive:resteasy-reactive-vertx, io.quarkus.resteasy.reactive:resteasy-reactive, io.quarkus.vertx.utils:quarkus-vertx-utils, io.quarkus:quarkus-agroal, io.quarkus:quarkus-arc, io.quarkus:quarkus-bootstrap-runner, io.quarkus:quarkus-caffeine, io.quarkus:quarkus-classloader-commons, io.quarkus:quarkus-core, io.quarkus:quarkus-credentials, io.quarkus:quarkus-datasource-common, io.quarkus:quarkus-datasource, io.quarkus:quarkus-development-mode-spi, io.quarkus:quarkus-devservices, io.quarkus:quarkus-flyway, io.quarkus:quarkus-hibernate-orm-panache-common, io.quarkus:quarkus-hibernate-orm-panache, io.quarkus:quarkus-hibernate-orm, io.quarkus:quarkus-hibernate-validator, io.quarkus:quarkus-ide-launcher, io.quarkus:quarkus-jackson, io.quarkus:quarkus-jsonp, io.quarkus:quarkus-mutiny, io.quarkus:quarkus-narayana-jta, io.quarkus:quarkus-netty, io.quarkus:quarkus-panache-common, io.quarkus:quarkus-panache-hibernate-common, io.quarkus:quarkus-rest-common, io.quarkus:quarkus-rest-jackson-common, io.quarkus:quarkus-rest-jackson, io.quarkus:quarkus-rest, io.quarkus:quarkus-scheduler-api, io.quarkus:quarkus-scheduler-common, io.quarkus:quarkus-scheduler-kotlin, io.quarkus:quarkus-scheduler-spi, io.quarkus:quarkus-scheduler, io.quarkus:quarkus-security-runtime-spi, io.quarkus:quarkus-smallrye-context-propagation, io.quarkus:quarkus-tls-registry-spi, io.quarkus:quarkus-tls-registry, io.quarkus:quarkus-transaction-annotations, io.quarkus:quarkus-value-registry, io.quarkus:quarkus-vertx-http, io.quarkus:quarkus-vertx-latebound-mdc-provider, io.quarkus:quarkus-vertx, io.quarkus:quarkus-virtual-threads, io.quarkus:quarkus-websockets-next-kotlin, io.quarkus:quarkus-websockets-next-spi, io.quarkus:quarkus-websockets-next
 
 Apache License
                            Version 2.0, January 2004
@@ -4847,92 +4843,6 @@ owners and are hereby recognized.</p>
 
 </body>
 </html>
-
-=== Used by: org.postgresql:postgresql
-
-Copyright (c) 1997, PostgreSQL Global Development Group
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice,
-   this list of conditions and the following disclaimer.
-2. Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
-LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
-CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
-SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
-INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
-CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
-ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
-POSSIBILITY OF SUCH DAMAGE.
-
-Additional License files can be found in the 'licenses' folder located in the same directory as the LICENSE file (i.e. this file)
-
-- Software produced outside the ASF which is available under other licenses (not Apache-2.0)
-
-BSD-2-Clause
-* com.ongres.scram:scram-client:3.2
-* com.ongres.scram:scram-common:3.2
-* com.ongres.stringprep:saslprep:2.2
-* com.ongres.stringprep:stringprep:2.2
-
-=== Used by: org.postgresql:postgresql
-
-Copyright (c) 2017 OnGres, Inc.
-
-Redistribution and use in source and binary forms, with or without modification,
-are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice, this
-list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright notice,
-this list of conditions and the following disclaimer in the documentation and/or
-other materials provided with the distribution.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
-ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
-ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-=== Used by: org.postgresql:postgresql
-
-Copyright (c) 2019 OnGres, Inc.
-
-Redistribution and use in source and binary forms, with or without modification,
-are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice, this
-list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright notice,
-this list of conditions and the following disclaimer in the documentation and/or
-other materials provided with the distribution.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
-ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
-ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 === Used by: org.slf4j:slf4j-api
 

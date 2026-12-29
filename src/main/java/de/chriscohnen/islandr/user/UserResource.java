@@ -343,10 +343,11 @@ public class UserResource {
         before.put("email", u.email);
         before.put("isAdmin", u.isAdmin);
         events.deleted(u, a.principal(), UserEvents.SOURCE_LOCAL);
+        before.put("devices", access.deleteDevices(id));
         u.delete();
         audit.logDelete(a.principal(), "user.delete", "User:" + u.name + " (" + id + ")", before);
-        // FK cascade kills peers and user_roles rows; the user-bound accept
-        // rules need to vanish from nftables.
+        // The FK cascade takes the role links and direct grants; the user-bound
+        // accept rules need to vanish from nftables.
         rulesets.recomputeFromHook();
         return Response.noContent().build();
     }

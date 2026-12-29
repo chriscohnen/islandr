@@ -58,8 +58,14 @@ All checks run in `PeerService.validateSiteCidrs()`.
 
 | ID | Rule | HTTP status on violation | Implemented in |
 |---|---|---|---|
-| BR-024 | The nftables ruleset is validated with `nft -c -f` before being applied; on validation failure the previous active ruleset stays unchanged and `FirewallState.lastStatus` is set to `FAILED` | — (async state) | `RulesetService.recomputeAndApply()` → `adapter.validate()` |
+| BR-024 | The nftables ruleset is validated with `nft -c -f` before being applied; on validation failure the previous active ruleset stays unchanged and `FirewallState.lastStatus` is set to `FAILED` | — (async state) | `RulesetService.push()` → `adapter.validate()` |
 | BR-025 | nftables apply is always a full ruleset replacement; partial updates are never issued | — | `RulesetService` design: `adapter.apply(snap.rulesetText())` |
+| BR-039 | Withdrawing access ends running connections: after a change of the grants, the next client packet of an open connection is checked against the current grants; a connection no grant covers is dropped in both directions | — | `RuleBuilder.establishedRules()`, ADR-0036; `FirewallTest` |
+| BR-040 | A change is saved first; the firewall follows after the commit, in the background. Changes that arrive while an apply is running are applied together in the next one. A rolled-back change applies nothing. No database transaction is open while `nft` runs | — (async state) | `RulesetService.requestApply()`, ADR-0037; `RulesetBackgroundApplyTest` |
+| BR-041 | While the ruleset is refused, the previous one stays active as a whole, every admin page shows a banner, and every hour (`islandr.firewall.failure-reminder`) the apply is tried again; if it still fails, the webhook `firewall.apply_failed` is sent again with `stillFailing: true` | — (async state) | `RulesetService.tryAgainAndRemind()`, `EnforcementResource`; `FirewallApplyFailedWebhookTest` |
+| BR-042 | After every apply Islandr remembers how the kernel lists `inet islandr` and compares once a minute (`islandr.firewall.drift-check-interval`). A difference is reported once per change (audit and webhook `firewall.drift`, Firewall page) and never corrected. Chains and sets Islandr did not create are named, because an apply does not remove them. Without the right to read the kernel ruleset the state is "unchecked"; while firewall writes are paused, "paused" | — (async state) | `RulesetDriftCheck`; `RulesetDriftCheckTest` |
+| BR-043 | The dashboard lists only conditions that are never normal: an enabled site gateway without a handshake for 5 minutes (longer if its keepalive is longer; never when its keepalive is off), an edge hub whose agent stopped reporting, an unreachable, failed or changed firewall, a failed backup or one more than an hour overdue, a console or Entra certificate with less than 30 days left (ACME: only once its renewal has failed for days). A device that is not connected is not listed. Where one cause explains the rest, only the cause is named: no gateway is called offline while the hub or its edge cannot see it | — | `OperationsCheck`, `GET /api/v1/dashboard/operations`; `OperationsCheckTest` |
+| BR-044 | Deleting a user takes every device of theirs off the WireGuard interface before the rows go, and the audit entry names the devices. If the interface cannot be reached, the user is deleted anyway and the removal is retried until it succeeds | — | `UserAccessService.deleteDevices`, `PendingPeerRemovals`; `UserDeleteRemovesDevicesTest` |
 
 ### 1.6 Audit
 
@@ -120,7 +126,7 @@ A `Peer` entity has one boolean field, `enabled`. Combined with wg registration 
 
 | From | To | Trigger | Side-effects |
 |---|---|---|---|
-| — | enabled | `PeerService.createForUser()` | `wg.setPeer()` + `rulesets.recomputeAndApply()` (saga) + `audit.logCreate()` |
+| — | enabled | `PeerService.createForUser()` | `wg.setPeer()` + nftables recompute after the commit (BR-040) + `audit.logCreate()` |
 | enabled | disabled | `PeerService.setEnabled(false)` + `PeerResource.recomputeFromHook()` | `wg.removePeer()` + nftables recompute + `audit.logUpdate()` |
 | disabled | enabled | `PeerService.setEnabled(true)` + `PeerResource.recomputeFromHook()` | `wg.setPeer()` + nftables recompute + `audit.logUpdate()` |
 | enabled | deleted | `PeerService.delete()` + `PeerResource.recomputeFromHook()` | `wg.removePeer()` + nftables recompute + `audit.logDelete()` + hard-delete DB row |
@@ -128,7 +134,8 @@ A `Peer` entity has one boolean field, `enabled`. Combined with wg registration 
 
 **Notes:**
 - `PeerService.delete()` calls `wg.removePeer()` regardless of `enabled` state and logs a warning (not error) if it fails; the DB row is deleted either way.
-- nftables recompute never throws: validation or apply failures set `FirewallState.lastStatus = FAILED` and log to audit, but do not abort the calling transaction.
+- The nftables recompute runs after the commit (BR-040). Failures set `FirewallState.lastStatus = FAILED` and log to audit; they never undo the change.
+- Deleting a user runs `PeerService.delete()` for each of their devices first (BR-044). The foreign key alone would remove the rows and leave the keys on the interface.
 - The audit log is the only durable record of deleted peers. The DB row is gone after deletion.
 
 ---
@@ -151,7 +158,7 @@ The happy paths for UC-01/02/03 are in `docs/prd.md` §8. This section adds the 
 - **2c.** `siteAllowedCidrs` validation fails (BR-014..017) → 400; `PeerService.validateSiteCidrs()` message names the conflicting CIDR.
 - **3a.** `publicKey`/`privateKey` mismatch (BR-008) → 400. Keypair derivation uses `wg.derivePublicKey()`; if the `wg` binary is unavailable the mismatch check is skipped with a warning.
 - **4a.** `wg.setPeer()` fails → `PeerService` catches `RuntimeException`, rolls back the DB transaction (Panache @Transactional), returns 500. No DB row created.
-- **5a.** nftables validation fails after successful `wg.setPeer()` → `rulesets.recomputeAndApply()` does NOT throw; peer is in DB + wg but not in nftables rules; firewall state is set to `FAILED`; old ruleset stays active; API returns 200/201 with the full peer response. Failure logged to audit as `firewall.apply_failed`.
+- **5a.** nftables validation fails after successful `wg.setPeer()` → the API has already answered 200/201 with the full peer response (BR-040); peer is in DB + wg but not in nftables rules; firewall state is set to `FAILED`; old ruleset stays active. Failure logged to audit as `firewall.apply_failed`.
 - **5b.** nftables apply succeeds but `wg.setPeer()` failed earlier in another call-path: not possible — `wg.setPeer()` failure rolls back the whole transaction (step 4a).
 - **Retention edge cases:**
   - Retention `encrypted` but no key loaded (BR-022) → 500 before peer is persisted.
@@ -166,7 +173,7 @@ The happy paths for UC-01/02/03 are in `docs/prd.md` §8. This section adds the 
 **Extensions:**
 
 - **2a.** No enabled peers with the affected role → nftables recompute produces an empty section for that role; no error.
-- **3a.** nftables validation fails after DB grant update → DB changes are committed (the @Transactional scope in `AclMatrixResource` covers only DB writes, not the `recomputeFromHook()` call); old firewall rules remain active; `FirewallState.lastStatus = FAILED`; API returns 200 with the updated grant state. Failure logged to audit as `firewall.apply_failed`.
+- **3a.** nftables validation fails after DB grant update → the grants are committed and the API has already answered 200 with the updated grant state (BR-040); old firewall rules remain active; `FirewallState.lastStatus = FAILED`. Failure logged to audit as `firewall.apply_failed`.
 - **3b.** Concurrent grant update by a second admin → last writer wins; nftables reflects the final DB state after the second write's recompute.
 
 ### UC-03: End user adds device (Self-Service Portal)

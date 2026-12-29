@@ -1,0 +1,75 @@
+#!/bin/bash -p
+#
+# islandr-wg — changes WireGuard peers for the islandr service, nothing else.
+#
+# Installed as /usr/local/libexec/islandr-wg, owned by root. The sudoers file
+# lets the islandr user run this instead of `wg set <interface> *`, because that
+# wildcard also allows `preshared-key <any file>`: wg reads the file as root,
+# and `wg show <interface> dump` prints what it read (ADR-0011).
+#
+#   islandr-wg set <interface> peer <key> remove
+#   islandr-wg set <interface> peer <key> allowed-ips <cidr>[,<cidr>...]
+#   islandr-wg set <interface> peer <key> preshared-key /dev/stdin allowed-ips <...>
+#   islandr-wg set <interface> peer <key> preshared-key /dev/null  allowed-ips <...>
+#
+# The preshared key arrives on standard input, never as a path: a path could be
+# a symlink, or be swapped between the check and the read. /dev/null clears it.
+#
+# Assume the caller is hostile. Nothing read from standard input is printed.
+
+set -euo pipefail
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+LC_ALL=C
+export PATH LC_ALL
+
+refuse() {
+    echo "islandr-wg: refused: $1" >&2
+    exit 2
+}
+
+# 32 bytes in base64, in the one spelling wg accepts.
+KEY_FORMAT='^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$'
+CIDR='[0-9A-Fa-f.:]+/[0-9]{1,3}'
+CIDRS_FORMAT="^$CIDR(,$CIDR)*\$"
+# wg-quick's rule for interface names; the first character rules out options.
+INTERFACE_FORMAT='^[A-Za-z0-9_][A-Za-z0-9_=+.-]{0,14}$'
+
+[[ $# -ge 5 && "$1" == set && "$3" == peer ]] || refuse "only 'set <interface> peer <key> ...' is allowed"
+[[ "$2" =~ $INTERFACE_FORMAT ]] || refuse "not an interface name"
+[[ "$4" =~ $KEY_FORMAT ]] || refuse "not a public key"
+PEER=(set "$2" peer "$4")
+shift 4
+
+if [[ $# -eq 1 && "$1" == remove ]]; then
+    exec wg "${PEER[@]}" remove
+fi
+
+if [[ $# -eq 2 && "$1" == allowed-ips ]]; then
+    [[ "$2" =~ $CIDRS_FORMAT ]] || refuse "not a list of networks"
+    exec wg "${PEER[@]}" allowed-ips "$2"
+fi
+
+if [[ $# -eq 4 && "$1" == preshared-key && "$3" == allowed-ips ]]; then
+    [[ "$4" =~ $CIDRS_FORMAT ]] || refuse "not a list of networks"
+    case "$2" in
+        /dev/null)
+            exec wg "${PEER[@]}" preshared-key /dev/null allowed-ips "$4"
+            ;;
+        /dev/stdin)
+            # Read it here and hand it on through a pipe of our own. wg would
+            # reopen the caller's /dev/stdin as root, whatever that points to;
+            # and under the AppArmor profile of Ubuntu 26.04 it can only open a
+            # pipe that root owns (ADR-0034).
+            PSK=""
+            IFS= read -r -t 5 -n 64 PSK 2>/dev/null || true
+            [[ "$PSK" =~ $KEY_FORMAT ]] || refuse "standard input is not a preshared key"
+            printf '%s\n' "$PSK" | wg "${PEER[@]}" preshared-key /dev/stdin allowed-ips "$4"
+            exit
+            ;;
+        *)
+            refuse "a preshared key is read from standard input only"
+            ;;
+    esac
+fi
+
+refuse "only remove, allowed-ips and preshared-key are allowed"

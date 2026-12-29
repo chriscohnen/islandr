@@ -39,7 +39,7 @@ class CloudflareDnsProviderTest {
                 """, Map.of("content-type", "application/json"));
 
         CloudflareDnsProvider provider = new CloudflareDnsProvider(http, "token");
-        String recordRef = provider.createTxtRecord("example.com", "digest-value");
+        String recordRef = provider.createTxtRecord("_acme-challenge.example.com", "digest-value");
 
         assertThat(recordRef).isEqualTo("zone-x:rec-x");
         // Only the exact-name lookup was needed — no walk-up query fired.
@@ -55,9 +55,26 @@ class CloudflareDnsProviderTest {
         http.stubJson("https://api.cloudflare.com/client/v4/zones?name=example.com", 200, "{\"result\":[]}");
 
         CloudflareDnsProvider provider = new CloudflareDnsProvider(http, "token");
-        assertThatThrownBy(() -> provider.createTxtRecord("vpn.example.com", "digest"))
+        assertThatThrownBy(() -> provider.createTxtRecord("_acme-challenge.vpn.example.com", "digest"))
                 .isInstanceOf(AcmeException.class)
-                .hasMessageContaining("no Cloudflare zone found");
+                .hasMessageContaining("no Cloudflare zone found")
+                .hasMessageContaining("_acme-challenge.vpn.example.com");
+    }
+
+    @Test
+    void createTxtRecord_writesExactlyTheNameItIsGiven() throws Exception {
+        http.stubJson("https://api.cloudflare.com/client/v4/zones?name=example.com", 200, """
+                {"result":[{"id":"zone-x"}]}
+                """);
+        http.postBodyStub("https://api.cloudflare.com/client/v4/zones/zone-x/dns_records", 200, """
+                {"success":true,"result":{"id":"rec-x"}}
+                """, Map.of("content-type", "application/json"));
+
+        new CloudflareDnsProvider(http, "token").createTxtRecord("example.com", "digest");
+
+        FakeHttpFetcher.Call create = FakeHttpFetcher.calls.stream()
+                .filter(c -> c.rawBody() != null).findFirst().orElseThrow();
+        assertThat(create.rawBodyText()).contains("\"name\":\"example.com\"");
     }
 
     @Test
@@ -70,7 +87,7 @@ class CloudflareDnsProviderTest {
                 """, Map.of("content-type", "application/json"));
 
         CloudflareDnsProvider provider = new CloudflareDnsProvider(http, "bad-token");
-        assertThatThrownBy(() -> provider.createTxtRecord("example.com", "digest"))
+        assertThatThrownBy(() -> provider.createTxtRecord("_acme-challenge.example.com", "digest"))
                 .isInstanceOf(AcmeException.class)
                 .hasMessageContaining("createTxtRecord failed");
     }
@@ -82,7 +99,7 @@ class CloudflareDnsProviderTest {
                 """, Map.of("content-type", "application/json"));
 
         CloudflareDnsProvider provider = new CloudflareDnsProvider(http, "token");
-        provider.deleteTxtRecord("example.com", "zone-x:rec-x");
+        provider.deleteTxtRecord("_acme-challenge.example.com", "zone-x:rec-x");
 
         boolean deleted = FakeHttpFetcher.calls.stream().anyMatch(c ->
                 "DELETE".equals(c.method())

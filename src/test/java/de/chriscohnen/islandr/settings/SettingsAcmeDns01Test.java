@@ -8,6 +8,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Map;
 
@@ -47,6 +49,7 @@ class SettingsAcmeDns01Test {
         s.acmeChallengeType = "http-01";
         s.acmeDnsProvider = null;
         s.acmeDnsApiToken = null;
+        s.acmeDnsChallengeName = null;
         s.acmeDnsPendingRecordName = null;
         s.acmeDnsPendingRecordValue = null;
         s.acmeDnsPendingOrderUrl = null;
@@ -113,6 +116,65 @@ class SettingsAcmeDns01Test {
                 .body("acmeDomain", equalTo("vpn2.example.test"))
                 .body("acmeChallengeType", equalTo("dns-01"))
                 .body("acmeDnsProvider", equalTo("manual"));
+    }
+
+    private static io.restassured.response.ValidatableResponse enableDelegated(String challengeName) {
+        return given().contentType("application/json")
+                .body(Map.of("domain", "vpn.example.test", "challengeType", "dns-01", "dnsProvider", "cloudflare",
+                        "dnsApiToken", "cf-token", "dnsChallengeName", challengeName))
+                .when().put("/api/v1/settings/acme")
+                .then();
+    }
+
+    @Test
+    void enableAcme_challengeName_isTidiedAndKept() {
+        enableDelegated("  VPN.Acme-Only.test. ").statusCode(200)
+                .body("acmeDnsChallengeName", equalTo("vpn.acme-only.test"));
+
+        given().contentType("application/json")
+                .body(Map.of("domain", "vpn.example.test"))
+                .when().put("/api/v1/settings/acme")
+                .then().statusCode(200)
+                .body("acmeDnsChallengeName", equalTo("vpn.acme-only.test"));
+    }
+
+    @Test
+    void enableAcme_challengeName_mayStartWithAnUnderscore() {
+        enableDelegated("_acme-challenge.vpn.acme-only.test").statusCode(200)
+                .body("acmeDnsChallengeName", equalTo("_acme-challenge.vpn.acme-only.test"));
+    }
+
+    @Test
+    void enableAcme_emptyChallengeName_goesBackToTheStandardName() {
+        enableDelegated("vpn.acme-only.test").statusCode(200);
+
+        enableDelegated("").statusCode(200).body("acmeDnsChallengeName", nullValue());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"acme", "*.acme-only.test", "vpn..acme-only.test", "vpn acme-only.test",
+            "https://acme-only.test", "acme-only.test/x", "acme-only.test?name=a", "-vpn.acme-only.test", "vpn-.acme-only.test",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.test"})
+    void enableAcme_challengeName_thatIsNoDnsName_rejected(String name) {
+        enableDelegated(name).statusCode(400);
+
+        given().when().get("/api/v1/settings").then().statusCode(200)
+                .body("acmeDnsChallengeName", nullValue())
+                .body("tlsMode", equalTo("none"));
+    }
+
+    @Test
+    void enableAcme_challengeName_longerThanDnsAllows_rejected() {
+        enableDelegated("a23456789.".repeat(25) + "test").statusCode(400);
+    }
+
+    @Test
+    void cancelAcme_forgetsTheChallengeName() {
+        enableDelegated("vpn.acme-only.test").statusCode(200);
+
+        given().when().delete("/api/v1/settings/acme")
+                .then().statusCode(200)
+                .body("acmeDnsChallengeName", nullValue());
     }
 
     @Test

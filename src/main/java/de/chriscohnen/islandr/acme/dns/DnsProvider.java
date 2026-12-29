@@ -10,19 +10,21 @@ package de.chriscohnen.islandr.acme.dns;
 public interface DnsProvider {
 
     /**
-     * Creates (or replaces) the {@code _acme-challenge.<fqdn>} TXT record with
+     * Creates (or replaces) the TXT record {@code recordName} with
      * {@code value} (the base64url SHA-256 digest of the key authorization,
      * RFC 8555 §8.4 — already computed by the caller, this just publishes it).
      *
+     * @param recordName the full name to write: {@code _acme-challenge.<domain>},
+     *        or the name that one points to when the admin delegated it
      * @return an opaque reference this provider's own {@link #deleteTxtRecord}
      *         needs to remove exactly this record later (e.g. a zone+record id
      *         pair) — never interpreted by the caller
      */
-    String createTxtRecord(String fqdn, String value) throws Exception;
+    String createTxtRecord(String recordName, String value) throws Exception;
 
     /** Removes the record {@code recordRef} created by {@link #createTxtRecord}
      *  above. Best-effort by design in {@code AcmeService} (called from a
      *  {@code finally} block) — a cleanup failure must never fail the whole
      *  issuance, just leave a stale TXT record behind for manual removal. */
-    void deleteTxtRecord(String fqdn, String recordRef) throws Exception;
+    void deleteTxtRecord(String recordName, String recordRef) throws Exception;
 }

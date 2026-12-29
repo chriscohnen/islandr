@@ -43,6 +43,8 @@ When an ADR's status is "Accepted (inferred)", the rationale was reconstructed a
 | [0033](0033-what-1-0-promises.md) | What the 1 before the dot covers, and what it does not | Accepted | 2026-09-19 |
 | [0034](0034-preshared-key-files-under-etc-wireguard.md) | Preshared-key files are written under /etc/wireguard | Accepted | 2026-10-23 |
 | [0035](0035-sqlite-is-the-only-database.md) | SQLite is the only supported database | Accepted | 2026-12-19 |
+| [0036](0036-revocation-ends-running-connections.md) | Withdrawing access ends running connections | Accepted | 2026-12-29 |
+| [0037](0037-firewall-follows-the-commit.md) | A change is saved first, the firewall follows after the commit | Accepted | 2026-12-29 |
 
 ## Status legend
 

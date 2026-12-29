@@ -179,17 +179,9 @@ public class PeerService {
             throw new WebApplicationException("could not register peer with wg: " + e.getMessage(), 500);
         }
 
-        try {
-            rulesets.recomputeAndApply("system:peer_create:" + peer.id);
-        } catch (RuntimeException e) {
-            LOG.errorf(e, "nftables recompute failed after wg.setPeer for peer %s — compensating", peer.id);
-            try {
-                wg.removePeer(wgInterface, publicKeyToStore);
-            } catch (RuntimeException compensateEx) {
-                LOG.errorf(compensateEx, "compensation wg.removePeer also failed for peer %s — manual cleanup required", peer.id);
-            }
-            throw new WebApplicationException("peer registered with wg but nftables recompute failed: " + e.getMessage(), 500);
-        }
+        // Applied once this is committed (ADR-0037). It cannot fail the creation: an apply that
+        // does not work shows on the firewall page and is tried again.
+        rulesets.requestApply("system:peer_create:" + peer.id);
 
         String conf = renderConf(privateKeyForResponse, peer.assignedIp, peer.assignedIpv6, presharedKey, settings, peer.mtu, null, peer.includeDns, peer.edgeHubId);
         markConfigIssued(peer, settings);
@@ -490,7 +482,7 @@ public class PeerService {
         // A straight reassignment moves the same field and is no different: the
         // peer must lose the old owner's grants and gain the new owner's.
         if (typeChanged || userChanged) {
-            rulesets.recomputeAndApply((typeChanged ? "system:peer_type_change:" : "system:peer_user_change:") + peer.id);
+            rulesets.requestApply((typeChanged ? "system:peer_type_change:" : "system:peer_user_change:") + peer.id);
         }
 
         String rawKey = (peer.privateKeyPem != null && encSvc.isEncrypted(peer.privateKeyPem))

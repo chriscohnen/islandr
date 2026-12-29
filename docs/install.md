@@ -264,7 +264,9 @@ with a ready-to-run command per partner range when ufw is present, for example
 `ufw route allow in on wg0 out on eth0 to 203.0.113.0/28`. Islandr never writes
 to those firewalls. In the Docker/socket-proxy setup no change is needed once the
 proxy is updated. On a native install add one line to `/etc/sudoers.d/islandr`
-(`visudo -c` afterwards); without it the page shows that the check could not run:
+(`visudo -c` afterwards); without it the page shows that the check could not run.
+The same line lets Islandr notice, once a minute, when somebody changes its own
+rules by hand. Press **Resync** on the Firewall page once after adding it:
 
 ```bash
 echo "islandr ALL=(root) NOPASSWD: $(command -v nft) -j list ruleset" | sudo tee -a /etc/sudoers.d/islandr
@@ -304,6 +306,38 @@ hub there and connect it as a site peer instead — the partner's range is then
 an ordinary internal site behind that peer.
 
 Backups of the configuration to an S3 bucket, with a key you write down, are described in [install/backup-s3.md](install/backup-s3.md).
+
+## Certificate over DNS-01, with a token that cannot touch your domain
+
+With DNS-01, Let's Encrypt looks for a TXT record at `_acme-challenge.<your hub>`,
+and Islandr can write it through Cloudflare's API. The token for that needs
+`Zone:DNS:Edit`, and Cloudflare grants this per zone, not per record: whoever
+gets hold of the token can redirect every name in the zone, mail included. The
+token is encrypted in Islandr's database when `ISLANDR_ENCRYPTION_KEY` is set,
+but the running service has to be able to read it.
+
+Let's Encrypt follows a CNAME at that name. So the record can live in a zone
+that holds nothing else, and the token only needs that one:
+
+1. Add a second zone at Cloudflare that you use for nothing else, for example a
+   spare domain. The DNS of your main domain can stay where it is, with any provider.
+2. In the DNS of your main domain, add this entry once. Leave it there; every
+   renewal needs it:
+
+   ```
+   _acme-challenge.vpn.example.com.  CNAME  vpn.acme.example.net.
+   ```
+
+3. Create an API token with `Zone:DNS:Edit` for the second zone only.
+4. In Settings → TLS → Let's Encrypt, choose DNS-01 and Cloudflare, enter the
+   target of the CNAME (`vpn.acme.example.net`) under *Name for the check
+   record*, and paste the token.
+
+If the name stays empty, Islandr writes `_acme-challenge.<your hub>` into the zone of
+your domain, as before. To move an existing hub over, fill in the same form
+again with the domain, the name and the new token, then delete the old token at
+Cloudflare. If something is wrong with the new entries, the current certificate
+stays in place and the page shows the error.
 
 ## Post-install checklist (native binary / production)
 
@@ -543,6 +577,49 @@ path keeps the service starting even if the directory is removed later.
 Islandr then falls back to its old location, which works on every host without
 that AppArmor profile.
 
+## Narrowing the wg grant
+
+Optional, for a native hub set up before 1.8.0. Everything keeps working
+without it.
+
+Such a hub has the line `wg set <interface> *` in `/etc/sudoers.d/islandr`. The
+`*` allows more than Islandr needs: `wg` can also be told to read a preshared
+key from any file, and it reads that file as root. Someone who had already taken
+over the Islandr process could use this to read a WireGuard key that only root
+may read. Since 1.8.0 a small helper, `/usr/local/libexec/islandr-wg`, checks
+every argument first, and sudo allows only the helper
+([ADR-0011](adr/0011-process-privilege-model.md), amendment for 1.8.0).
+
+`update.sh` touches nothing under `/etc`, so make the switch by hand. Update to
+1.8.0 or later first, then:
+
+```bash
+sudo install -d -m 0755 /usr/local/libexec
+curl -fsSL https://github.com/chriscohnen/islandr/releases/latest/download/islandr-wg -o islandr-wg
+less islandr-wg          # read before you let it run as root
+sudo install -m 0755 -o root -g root islandr-wg /usr/local/libexec/islandr-wg
+
+sudo cp /etc/sudoers.d/islandr /root/sudoers.islandr.bak
+sudo sed -i -E 's#NOPASSWD: *[^ ]*/wg set #NOPASSWD: /usr/local/libexec/islandr-wg set #' /etc/sudoers.d/islandr
+sudo visudo -c -f /etc/sudoers.d/islandr     # must say: parsed OK
+sudo systemctl restart islandr
+```
+
+The journal then says `peer changes through /usr/local/libexec/islandr-wg`.
+Islandr decides this at startup and uses the helper as soon as the file is
+there, so do not leave the file without the sudoers line: sudo would refuse
+every peer change, and the console would say so.
+
+**Going back to a version before 1.8.0** needs the old line again, because those
+versions call `wg` themselves. `update.sh` prints a warning in that case:
+
+```bash
+sudo sed -i -E "s#NOPASSWD: *[^ ]*/islandr-wg set #NOPASSWD: $(command -v wg) set #" /etc/sudoers.d/islandr
+sudo rm /usr/local/libexec/islandr-wg
+sudo visudo -c -f /etc/sudoers.d/islandr     # must say: parsed OK
+sudo systemctl restart islandr
+```
+
 ## Upgrading
 
 **Native binary:** [`scripts/update.sh`](../scripts/update.sh) downloads the target release (latest
@@ -668,8 +745,9 @@ sudo rm /etc/systemd/system/islandr.service
 sudo rm /etc/default/islandr
 sudo systemctl daemon-reload
 
-# Remove sudoers rule
+# Remove sudoers rule and the helper it names
 sudo rm /etc/sudoers.d/islandr
+sudo rm -f /usr/local/libexec/islandr-wg
 
 # Remove binary
 sudo rm -rf /opt/islandr

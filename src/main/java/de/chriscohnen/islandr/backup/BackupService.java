@@ -160,6 +160,16 @@ public class BackupService {
                 ZoneId.systemDefault(), c.scheduleSince, c.lastRunAt);
     }
 
+    /** How the automatic backup is doing. */
+    public record ScheduleHealth(boolean overdue, boolean lastRunFailed, Instant lastRunAt) {}
+
+    /** Null when no schedule is set. Overdue: a slot passed more than {@code grace} ago without a run. */
+    public ScheduleHealth scheduleHealth(Instant now, java.time.Duration grace) {
+        BackupConfig c = BackupConfig.findById(BackupConfig.SINGLETON_ID);
+        if (c == null || BackupSchedule.OFF.equals(c.schedule)) return null;
+        return new ScheduleHealth(scheduledBackupDue(now.minus(grace)), Boolean.FALSE.equals(c.lastRunOk), c.lastRunAt);
+    }
+
     /** Runs a backup and remembers how it went, so the page can say. */
     public BackupDto.RunResult run() {
         if (!running.tryLock()) {

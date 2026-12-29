@@ -64,6 +64,20 @@ sudo install -o islandr -g islandr -m 0755 /tmp/islandr /opt/islandr/islandr
 
 ### 4. Grant scoped sudo for nft and wg
 
+Install the helper that peer changes go through. It is owned by root and checks
+every argument, so the sudoers file does not have to allow `wg set wg0 *`
+([hardening.md](hardening.md#the-sudoers-file) explains why):
+
+```bash
+sudo install -d -m 0755 /usr/local/libexec
+curl -fsSL https://github.com/chriscohnen/islandr/releases/latest/download/islandr-wg -o /tmp/islandr-wg
+less /tmp/islandr-wg     # read before you let it run as root
+sudo install -m 0755 -o root -g root /tmp/islandr-wg /usr/local/libexec/islandr-wg
+```
+
+Skip this for a release before 1.8.0, which calls `wg` itself, and write
+`/usr/bin/wg set wg0 *` instead of the helper's line below.
+
 Create `/etc/sudoers.d/islandr`:
 
 ```bash
@@ -79,7 +93,7 @@ islandr ALL=(root) NOPASSWD: /usr/sbin/nft delete table inet islandr
 # Islandr never creates that table, it only removes it once its own is live.
 islandr ALL=(root) NOPASSWD: /usr/sbin/nft list table inet islandr-boot
 islandr ALL=(root) NOPASSWD: /usr/sbin/nft delete table inet islandr-boot
-islandr ALL=(root) NOPASSWD: /usr/bin/wg set wg0 *
+islandr ALL=(root) NOPASSWD: /usr/local/libexec/islandr-wg set wg0 *
 islandr ALL=(root) NOPASSWD: /usr/bin/wg show wg0 dump
 EOF
 
@@ -91,7 +105,7 @@ sudo visudo -c -f /etc/sudoers.d/islandr
 
 The 30s activity poller makes these `wg show` calls noisy in the journal — three lines per tick. Do **not** silence that with a scoped `Defaults!cmnd_alias !pam_session` rule; it breaks every sudo call, `nft` included. [install/hardening.md](hardening.md#do-not-silence-the-journal-noise-with-pam_session) explains why.
 
-If your WireGuard interface isn't named `wg0`, replace `wg0` in **both** places it appears here — and set `ISLANDR_WG_INTERFACE` to match in step 5. The interface name is baked into the sudoers rules (`wg set wg0 *`, etc.); running the service against a different interface than what sudoers grants fails silently with permission errors in `journalctl`. ([setup-hub.sh](setup-hub.sh) takes this as `WG_INTERFACE=wg1 sudo ./setup-hub.sh` instead.)
+If your WireGuard interface isn't named `wg0`, replace `wg0` in **both** places it appears here — and set `ISLANDR_WG_INTERFACE` to match in step 5. The interface name is baked into the sudoers rules (`islandr-wg set wg0 *`, etc.); running the service against a different interface than what sudoers grants fails silently with permission errors in `journalctl`. ([setup-hub.sh](setup-hub.sh) takes this as `WG_INTERFACE=wg1 sudo ./setup-hub.sh` instead.)
 
 ### 5. Configure environment variables
 

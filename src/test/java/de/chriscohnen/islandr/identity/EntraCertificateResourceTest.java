@@ -143,6 +143,23 @@ class EntraCertificateResourceTest {
                 .body("secretSet", org.hamcrest.Matchers.equalTo(false));
     }
 
+    /** The overview reads the provider, not the certificate: it must not call a removed secret missing. */
+    @Test
+    void theProviderSaysWhenTheCertificateIsInUse() {
+        String provider = "/api/v1/identity/providers/microsoft";
+        given().when().post(BASE + "/generate").then().statusCode(200);
+        given().when().get(provider).then().statusCode(200)
+                .body("certificateInUse", org.hamcrest.Matchers.equalTo(false));
+
+        given().contentType("application/json").body("{\"method\":\"certificate\"}")
+                .when().put(BASE + "/method").then().statusCode(200);
+        given().when().delete(BASE + "/secret").then().statusCode(200);
+
+        given().when().get(provider).then().statusCode(200)
+                .body("certificateInUse", org.hamcrest.Matchers.equalTo(true))
+                .body("clientSecretSet", org.hamcrest.Matchers.equalTo(false));
+    }
+
     @Test
     void checkingAsksMicrosoftWithAnAssertion() {
         String tokenUrl = "https://login.microsoftonline.com/44444444-4444-4444-4444-444444444444/oauth2/v2.0/token";

@@ -69,6 +69,7 @@ class AtlasResourceTest {
         given().when().get("/api/v1/acl/atlas")
                 .then().statusCode(200)
                 .body("users.find { it.name == 'atlas-test-nopeers' }", org.hamcrest.Matchers.notNullValue())
+                .body("users.find { it.name == 'atlas-test-nopeers' }.email", is("atlas-test-nopeers@example.test"))
                 .body("resources", hasSize(0))
                 .body("edges", hasSize(0));
     }

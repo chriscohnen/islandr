@@ -196,3 +196,37 @@ The exact path is also the narrower grant: the `fnmatch(3)` traversal noted
 above does not exist without a `*`. It is where the grant should end up on every
 host; the pattern survives only for releases that predate the fixed name.
 
+## Amendment (1.8.0, 2026-12-29): peer changes go through a checking helper
+
+The grant `wg set wg0 *` allowed more than peer management. `wg set wg0 peer
+<key> preshared-key <file>` makes `wg` read `<file>` as root, and `wg show wg0
+dump`, also granted, prints the key it read. A process running as `islandr`
+could so read any file that holds a WireGuard key, whoever it belongs to
+(R-203). Measured on Ubuntu 22.04 (sudo 1.9.9) and 26.04 (sudo-rs 0.2.13).
+
+| Criterion | Helper owned by root (chosen) | Narrower sudoers pattern | Socket proxy for native hubs too ([ADR-0012](0012-docker-socket-proxy.md)) |
+|---|---|---|---|
+| Closes the hole | +1 | −1 *(a `*` matches spaces: whatever follows an allowed path is allowed too; sudo-rs refuses such patterns anyway)* | +1 |
+| Effort, and parts to operate | 0 *(one script)* | +1 | −1 *(a second service on every hub)* |
+| Existing hubs keep working after an update | +1 *(helper absent: `wg` is called as before)* | 0 | 0 |
+
+`setup-hub.sh` installs [`/usr/local/libexec/islandr-wg`](../install/islandr-wg)
+and grants `islandr-wg set wg0 *` instead. The helper accepts exactly one peer
+per call, with `remove`, `allowed-ips` or `preshared-key`, and checks the form of
+every value.
+
+- **The preshared key arrives on standard input, never as a path.** Islandr owns
+  the directory its key files used to live in, so a path there can be a symlink,
+  or be swapped between the check and the read. The helper reads the key itself,
+  checks it and passes it to `wg` through its own pipe. That pipe belongs to
+  root, so `wg` can open it without `dac_override`, which the AppArmor profile of
+  Ubuntu 26.04 withholds ([ADR-0034](0034-preshared-key-files-under-etc-wireguard.md)).
+  With the helper, no preshared key touches the disk.
+- **Hubs set up before 1.8.0 change nothing by updating.** Islandr looks for the
+  helper once, at startup. Where it is missing, it calls `wg` as before.
+  `update.sh` points to the manual switch in `docs/install.md`, "Narrowing the
+  wg grant".
+- **R-111 remains, smaller:** a caller running as `islandr` can still add, change
+  and remove peers on `wg0`. It can no longer set anything else on the interface.
+- **R-205 is new:** the helper is one more file that has to match. Without it, or
+  without its sudoers line, peer changes stop.

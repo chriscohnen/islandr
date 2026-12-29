@@ -22,8 +22,13 @@ public final class WebhookEventType {
     public static final String ACME_CERT_RENEWAL_FAILED = "acme.cert_renewal_failed";
 
     /** monitoring-status-endpoint (#71): nftables rejected or failed to apply the
-     *  ruleset. Fired on the transition into the failed state, not on every retry. */
+     *  ruleset. Fired when it starts to fail and every hour while it still does
+     *  ({@code stillFailing}), not for every change in between. */
     public static final String FIREWALL_APPLY_FAILED = "firewall.apply_failed";
+
+    /** ruleset-drift-alert: Islandr's own nftables table was changed outside Islandr.
+     *  Fired once per change; Islandr does not correct it. */
+    public static final String FIREWALL_DRIFT = "firewall.drift";
 
     /** backup-schedule: a scheduled backup did not complete. Not fired for a
      *  manual run — the admin who clicked it sees the error right there. */
@@ -53,7 +58,7 @@ public final class WebhookEventType {
             ACL_GRANT_CREATED, ACL_GRANT_REVOKED,
             DISCOVERY_SCAN_COMPLETED,
             ACME_CERT_RENEWED, ACME_CERT_RENEWAL_FAILED,
-            FIREWALL_APPLY_FAILED,
+            FIREWALL_APPLY_FAILED, FIREWALL_DRIFT,
             BACKUP_FAILED, WG_UNMANAGED_PEER,
             USER_CREATED, USER_UPDATED, USER_ENABLED, USER_DISABLED, USER_DELETED
     );

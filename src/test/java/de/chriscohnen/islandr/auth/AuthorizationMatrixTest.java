@@ -55,6 +55,7 @@ class AuthorizationMatrixTest {
         given().when().get("/api/external/v1/users").then().statusCode(401);
         given().when().get("/api/v1/audit").then().statusCode(401);
         given().when().get("/api/v1/dashboard").then().statusCode(401);
+        given().when().get("/api/v1/dashboard/operations").then().statusCode(401);
         given().when().get("/api/v1/firewall").then().statusCode(401);
     }
 
@@ -71,6 +72,8 @@ class AuthorizationMatrixTest {
                 .when().get("/api/v1/audit").then().statusCode(403);
         given().cookie(SessionFilter.COOKIE_NAME, cookie)
                 .when().get("/api/v1/dashboard").then().statusCode(403);
+        given().cookie(SessionFilter.COOKIE_NAME, cookie)
+                .when().get("/api/v1/dashboard/operations").then().statusCode(403);
         given().cookie(SessionFilter.COOKIE_NAME, cookie)
                 .when().get("/api/v1/firewall").then().statusCode(403);
     }

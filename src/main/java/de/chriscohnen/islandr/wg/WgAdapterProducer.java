@@ -47,6 +47,11 @@ public class WgAdapterProducer {
     @ConfigProperty(name = "islandr.wg.psk-dir", defaultValue = "/etc/wireguard/islandr")
     String pskDir;
 
+    /** Root-owned helper for peer changes, used where it is installed — see
+     *  {@link RealWgAdapter#DEFAULT_HELPER} and ADR-0011. */
+    @ConfigProperty(name = "islandr.wg.helper", defaultValue = RealWgAdapter.DEFAULT_HELPER)
+    String helper;
+
     @ConfigProperty(name = "islandr.proxy.socket", defaultValue = "/run/islandr/proxy.sock")
     String proxySocket;
 
@@ -63,8 +68,9 @@ public class WgAdapterProducer {
         String resolved = AdapterMode.resolve(mode, containerDetector.inContainer());
         switch (resolved) {
             case "real":
-                LOG.infof("WgAdapter mode=real, useSudo=%s, pskDir=%s — wrapped with DryRunWgAdapter (checks settings at runtime)", useSudo, pskDir);
-                RealWgAdapter real = new RealWgAdapter(useSudo, pskDir);
+                RealWgAdapter real = new RealWgAdapter(useSudo, pskDir, helper);
+                LOG.infof("WgAdapter mode=real, useSudo=%s, peer changes through %s — wrapped with DryRunWgAdapter (checks settings at runtime)",
+                        useSudo, real.usesHelper() ? helper : "wg set (pskDir=" + pskDir + ")");
                 real.sweepStalePskFiles();
                 return new DryRunWgAdapter(real, settings);
             case "socket":
