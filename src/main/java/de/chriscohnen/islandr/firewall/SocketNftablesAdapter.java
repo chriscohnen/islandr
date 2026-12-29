@@ -70,6 +70,11 @@ public class SocketNftablesAdapter implements NftablesAdapter {
     }
 
     @Override
+    public boolean honoursPause() {
+        return false;
+    }
+
+    @Override
     public java.util.Optional<String> listRuleset() {
         ProxyResponse response = client.send(Map.of("op", "nft_list_ruleset"));
         String dump = response.body().path("dump").asText("");

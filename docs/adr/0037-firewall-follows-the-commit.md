@@ -21,6 +21,7 @@ The result of the wait was thin. An apply that fails has never undone the change
 - The request is answered once the change is committed. One worker thread then reads the grants in a short transaction of its own, runs `nft` with **no transaction open**, and records the outcome in a second short transaction.
 - Changes that arrive while the worker is busy are applied together in the next run. Each run reads the current state, so nothing is lost and an older ruleset can never overtake a newer one.
 - A transaction that rolls back applies nothing.
+- **Database transactions run one at a time, in the order they ask.** SQLite refuses a transaction that has read and then wants to write while another one is writing, at once and whatever busy timeout is set. With the worker writing down each outcome, the next change would regularly hit exactly that moment. Islandr is the only program on its database, so a queue inside the process is enough. In return, no transaction may wait for something slow: `nft`, an identity provider and any other web request come before or after it, never inside. A transaction that has waited 10 seconds goes ahead without its turn, so that a stuck one cannot stop the hub. The hub's DNS answers only read and do not queue, so a long import does not silence them.
 - The Firewall page shows "Applying …" until the worker is done. `GET /api/v1/firewall` carries the same as `applying`, for scripts that need to wait.
 - A ruleset that `nft` refuses is reported as before: status "failed", the message from `nft`, an audit entry, the webhook. The old ruleset stays active as a whole; Islandr never applies parts of the new one. Nobody is waiting for the outcome any more, so the failure is also shown on every admin page, and every hour Islandr tries again and repeats the webhook if it still fails. Any other error, such as a locked database, is reported the same way and tried again after 30 seconds.
 - Start, resync and the reconcile after a proxy outage still wait for the outcome, because they need it.
@@ -50,6 +51,7 @@ Reading: waiting after the commit is the closest rival. It frees the database bu
 - Saving takes as long as the database needs, whatever `nft` does.
 - A bulk change or an import causes one or two applies instead of one per step.
 - A failed apply shows up in one place, whoever caused it.
+- Changes that arrive at the same moment, from several people or scripts, are saved one after the other instead of one of them failing.
 
 **Negative**
 
@@ -62,6 +64,6 @@ Reading: waiting after the commit is the closest rival. It frees the database bu
 
 ## References
 
-- `RulesetService`, `FirewallBootstrap`
+- `RulesetService`, `FirewallBootstrap`, `TransactionQueue`
 - [ADR-0003](0003-nftables-replaces-ufw.md), [ADR-0035](0035-sqlite-is-the-only-database.md), [ADR-0036](0036-revocation-ends-running-connections.md)
 - [arc42 chapter 11](../arc42/11-risks-and-technical-debt.md) — R-202, R-206

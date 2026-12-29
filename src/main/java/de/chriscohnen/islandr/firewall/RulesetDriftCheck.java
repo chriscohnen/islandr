@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import de.chriscohnen.islandr.audit.AuditService;
-import de.chriscohnen.islandr.settings.SettingsService;
 import de.chriscohnen.islandr.webhook.WebhookDispatcher;
 import de.chriscohnen.islandr.webhook.WebhookEventType;
 import io.quarkus.narayana.jta.QuarkusTransaction;
@@ -97,7 +96,7 @@ public class RulesetDriftCheck {
         }
     }
 
-    @Inject SettingsService settings;
+    @Inject WritePause pause;
     @Inject AuditService audit;
     @Inject WebhookDispatcher webhooks;
 
@@ -119,7 +118,7 @@ public class RulesetDriftCheck {
         Table now = kernel.map(RulesetDriftCheck::read).orElse(null);
         reference = now;
         try {
-            if (paused()) reference = before; // nothing was applied
+            if (pause.active()) reference = before; // nothing was applied
             compare(now);
         } catch (RuntimeException e) {
             LOG.warnf("firewall drift check failed after an apply: %s", e.getMessage());
@@ -132,7 +131,7 @@ public class RulesetDriftCheck {
     }
 
     private void compare(Table now) {
-        if (paused()) {
+        if (pause.active()) {
             last = Result.of(PAUSED);
             return;
         }
@@ -165,10 +164,6 @@ public class RulesetDriftCheck {
         QuarkusTransaction.requiringNew().run(() -> audit.logEvent(ACTOR, "firewall.drift", TARGET, detail));
         webhooks.publish(WebhookEventType.FIREWALL_DRIFT, ACTOR, TARGET, detail);
         LOG.warnf("the firewall table 'inet islandr' was changed outside Islandr: %s", detail);
-    }
-
-    private boolean paused() {
-        return settings.get().firewallDryRun;
     }
 
     private static int rules(List<String> items) {

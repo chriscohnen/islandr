@@ -91,7 +91,8 @@ There is no metrics endpoint (Prometheus/OpenTelemetry) in v1. The dashboard end
 | Process dies between commit and apply | The previous ruleset stays active ([R-206](11-risks-and-technical-debt.md)) | The next start applies the current ruleset |
 | `wg set` fails | Peer is not added to the WireGuard interface; 500 returned; no DB write for the peer | Admin retries; root cause is a kernel/capability issue — see install guide |
 | WireGuard interface unavailable at startup | FirewallBootstrap logs error and continues; Islandr starts and serves UI | Admin fixes wg0 interface, triggers manual firewall re-apply via Admin Console |
-| SQLite locked | Quarkus Agroal connection pool queues the request; SQLite WAL mode serializes writes | Transparent to the caller for typical single-user admin load |
+| Two changes at the same moment | Transactions run one at a time in the order they ask ([ADR-0037](../adr/0037-firewall-follows-the-commit.md)); after 10 seconds one goes ahead without its turn, with a warning in the log | Transparent to the caller |
+| SQLite locked by another program (a shell, a copy job) | SQLite waits up to 3 seconds, then the change fails with 500 and nothing is saved | Try again; for a copy of the database use `sqlite3 .backup` |
 | OIDC provider unavailable | Token verification fails; login with OIDC fails; local admin login still works | Local admin account is always available as fallback |
 | JWKS cache stale | JwksCache retries fetch on verification failure before rejecting the token | Transparent for short outages (< TTL) |
 | Discovery scan finds no hosts | **A result, not an error.** The job completes with `state=done` and an empty host list; the UI says so plainly and offers manual add. Discovery is best-effort: a fully-filtered, ICMP-dropping host is invisible to an unprivileged probe (R-140) | Operator adds the resource by hand; no retry loop, no error state |

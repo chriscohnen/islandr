@@ -3,6 +3,7 @@ package de.chriscohnen.islandr.firewall;
 import de.chriscohnen.islandr.audit.AuditService;
 import de.chriscohnen.islandr.proxy.EnforcementStatus;
 import de.chriscohnen.islandr.proxy.ProxyUnavailableException;
+import de.chriscohnen.islandr.persistence.TransactionQueue;
 import de.chriscohnen.islandr.webhook.WebhookDispatcher;
 import de.chriscohnen.islandr.webhook.WebhookEventType;
 import io.quarkus.arc.Arc;
@@ -79,6 +80,7 @@ public class RulesetService {
     @Inject RulesetDriftCheck drift;
     @Inject WebhookDispatcher webhooks;
     @Inject TransactionSynchronizationRegistry txRegistry;
+    @Inject TransactionQueue transactions;
 
     /** After an error that is not nft's verdict (a locked database, say): how long until the next try. */
     @ConfigProperty(name = "islandr.firewall.retry-delay", defaultValue = "30s")
@@ -132,7 +134,9 @@ public class RulesetService {
         txRegistry.registerInterposedSynchronization(new Synchronization() {
             @Override public void beforeCompletion() { }
             @Override public void afterCompletion(int status) {
-                if (status != Status.STATUS_ROLLEDBACK) enqueueAndSettle(actor);
+                if (status == Status.STATUS_ROLLEDBACK) return;
+                transactions.letOthersIn(); // the worker's own transactions come next
+                enqueueAndSettle(actor);
             }
         });
     }

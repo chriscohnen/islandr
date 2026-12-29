@@ -89,6 +89,14 @@ public interface NftablesAdapter {
         return java.util.Optional.empty();
     }
 
+    /**
+     * Whether the "firewall writes paused" setting holds this runtime back. The host proxy
+     * (container installs) has always applied regardless of it.
+     */
+    default boolean honoursPause() {
+        return true;
+    }
+
     /** Tells the adapter to behave as if no apply has ever happened. Used by tests. */
     default void resetForTests() { /* no-op */ }
 }

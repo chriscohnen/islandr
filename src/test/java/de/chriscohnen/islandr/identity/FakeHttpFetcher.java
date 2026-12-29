@@ -1,5 +1,6 @@
 package de.chriscohnen.islandr.identity;
 
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.Mock;
 import jakarta.enterprise.context.ApplicationScoped;
 
@@ -60,8 +61,14 @@ public class FakeHttpFetcher implements HttpFetcher {
                 headers == null ? Map.of("content-type", "application/json") : headers));
     }
 
+    /** One transaction runs at a time (TransactionQueue): a web request inside one stops the whole hub. */
+    private static void rejectInsideTransaction(String url) {
+        if (QuarkusTransaction.isActive()) throw new AssertionError("web request inside a transaction: " + url);
+    }
+
     @Override
     public Response get(String url, Map<String, String> headers) throws IOException {
+        rejectInsideTransaction(url);
         calls.add(new Call("GET", url, null, headers == null ? Map.of() : headers));
         Response r = getStubs.get(url);
         if (r == null) return new Response(404, new byte[0], Map.of());
@@ -70,6 +77,7 @@ public class FakeHttpFetcher implements HttpFetcher {
 
     @Override
     public Response postForm(String url, Map<String, String> formFields, Map<String, String> headers) {
+        rejectInsideTransaction(url);
         calls.add(new Call("POST", url, formFields, headers == null ? Map.of() : headers));
         Response r = postStubs.get(url);
         if (r == null) return new Response(404, new byte[0], Map.of());
@@ -83,6 +91,7 @@ public class FakeHttpFetcher implements HttpFetcher {
 
     @Override
     public Response postBody(String url, byte[] body, String contentType, Map<String, String> headers) {
+        rejectInsideTransaction(url);
         calls.add(new Call("POST", url, null, headers == null ? Map.of() : headers, body));
         Response r = postBodyStubs.get(url);
         if (r == null) return new Response(404, new byte[0], Map.of());
@@ -96,6 +105,7 @@ public class FakeHttpFetcher implements HttpFetcher {
 
     @Override
     public Response delete(String url, Map<String, String> headers) {
+        rejectInsideTransaction(url);
         calls.add(new Call("DELETE", url, null, headers == null ? Map.of() : headers));
         Response r = deleteStubs.get(url);
         if (r == null) return new Response(404, new byte[0], Map.of());

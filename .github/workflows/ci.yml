@@ -941,23 +941,29 @@ jobs:
             for _ in $(seq 1 50); do [ -s "$1.out" ] && break; sleep 0.2; done
             cat "$1.out"
           }
-          EG_GRANT="{\"roleId\":\"$EG_ROLE\",\"resourceId\":\"$EXT_RES\",\"allPorts\":true,\"portIds\":[]}"
-          OTHER_GRANT="{\"roleId\":\"$ROLE_ID\",\"resourceId\":\"$RESOURCE_ID\",\"allPorts\":true,\"portIds\":[]}"
+          # The matrix takes changed cells only; an empty one withdraws the grant. Leaving
+          # a cell out changes nothing, and both halves below would test nothing.
+          withdraw() {
+            local changed
+            changed=$(curl -sf $CJ -X PUT "$BASE/api/v1/acl/matrix" -H 'content-type: application/json' \
+              -d "{\"grants\":[{\"roleId\":\"$1\",\"resourceId\":\"$2\",\"allPorts\":false,\"portIds\":[]}]}" | jq -r .changed)
+            [ "$changed" = "1" ] || { echo "::error::withdrawing a grant changed '$changed' cells, want 1"; exit 1; }
+            settled
+            if sudo nft list table inet islandr | grep "ip daddr $3 " | grep -q accept; then
+              echo "::error::the ruleset still lets somebody reach $3"; sudo nft list table inet islandr; exit 1
+            fi
+          }
 
           # Somebody else's grant goes away: this connection must not notice.
           hold /tmp/held-kept
-          curl -sf $CJ -X PUT "$BASE/api/v1/acl/matrix" \
-            -H 'content-type: application/json' -d "{\"grants\":[$EG_GRANT]}" > /dev/null
-          settled
+          withdraw "$ROLE_ID" "$RESOURCE_ID" 10.20.0.50
           GOT=$(finish /tmp/held-kept)
           [ "$GOT" = "answered" ] \
             || { echo "::error::a connection that is still granted did not survive a ruleset change (got: $GOT)"; sudo nft list table inet islandr; exit 1; }
 
           # Its own grant goes away: the open connection must stop.
           hold /tmp/held-cut
-          curl -sf $CJ -X PUT "$BASE/api/v1/acl/matrix" \
-            -H 'content-type: application/json' -d "{\"grants\":[$OTHER_GRANT]}" > /dev/null
-          settled
+          withdraw "$EG_ROLE" "$EXT_RES" 203.0.113.2
           GOT=$(finish /tmp/held-cut)
           [ "$GOT" = "cut" ] \
             || { echo "::error::an open connection outlived its grant (got: $GOT)"; sudo nft list table inet islandr; exit 1; }

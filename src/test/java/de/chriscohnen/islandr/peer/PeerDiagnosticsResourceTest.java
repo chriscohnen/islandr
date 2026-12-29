@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
@@ -32,12 +33,14 @@ class PeerDiagnosticsResourceTest {
         return (MockNetworkDiagnosticsAdapter) ClientProxy.unwrap(diagnostics);
     }
 
+    private static final AtomicInteger NEXT_HOST = new AtomicInteger(1);
+
     private String createSitePeer(String suffix) {
         String[] id = new String[1];
         QuarkusTransaction.requiringNew().run(() -> {
             String key = ("PEERDIAGKEY" + suffix).repeat(4);
             key = key.substring(0, 43) + "=";
-            Peer p = Peer.createNew(null, "peerdiag-gateway-" + suffix, key, "10.95.0." + (1 + Math.floorMod(suffix.hashCode(), 250)));
+            Peer p = Peer.createNew(null, "peerdiag-gateway-" + suffix, key, "10.94.77." + NEXT_HOST.getAndIncrement());
             p.persist();
             id[0] = p.id;
         });

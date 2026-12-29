@@ -31,6 +31,8 @@ Where a change has a rationale worth reading before you rely on it, the linked A
 - Changed: the lists for users, peers and resources and the ACL matrix show placeholder rows while loading.
 - Fixed: deleting a network or changing its address range reaches the firewall at once when a role has access to the whole network. Before, the old range stayed open until the next change elsewhere.
 - Fixed: while the firewall was slow to respond, every other save on the hub had to wait for it and could fail.
+- Fixed: two changes at exactly the same moment, from two people or a script, could end in an error for one of them. They are now saved one after the other, and a slow answer from Microsoft or Google during a sign-in no longer holds up anybody else.
+- Fixed: in container installs the Firewall page said that firewall writes were paused although Islandr was applying them.
 - Fixed: dialogs are announced as dialogs by screen readers, close buttons in the ACL matrix have a name, and the device type shows which option has the keyboard focus. In "My access" the focus stays inside an open dialog and returns to where it was afterwards.
 - Fixed: a hub that signs in to Entra ID with a certificate no longer shows "Secret: missing", and the certificate in use no longer asks to be uploaded. The chosen sign-in method is marked as chosen.
 - Fixed: Microsoft 365 without a client secret, set up with a certificate, was listed as "Not yet configured" while another provider was active, and could not be switched back on there.

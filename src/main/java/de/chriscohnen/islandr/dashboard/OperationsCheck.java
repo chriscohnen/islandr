@@ -5,6 +5,7 @@ import de.chriscohnen.islandr.acl.Site;
 import de.chriscohnen.islandr.backup.BackupService;
 import de.chriscohnen.islandr.firewall.FirewallState;
 import de.chriscohnen.islandr.firewall.RulesetDriftCheck;
+import de.chriscohnen.islandr.firewall.WritePause;
 import de.chriscohnen.islandr.identity.OidcProvider;
 import de.chriscohnen.islandr.peer.Peer;
 import de.chriscohnen.islandr.proxy.EnforcementStatus;
@@ -50,6 +51,7 @@ public class OperationsCheck {
 
     @Inject EnforcementStatus enforcement;
     @Inject RulesetDriftCheck drift;
+    @Inject WritePause pause;
     @Inject BackupService backups;
     @Inject TlsService tls;
     @ConfigProperty(name = "islandr.acme.renewal-window-days") int acmeRenewalDays;
@@ -60,15 +62,15 @@ public class OperationsCheck {
         Settings settings = Settings.findById(Settings.SINGLETON_ID);
         boolean hubReachable = enforcement.state() != EnforcementStatus.State.UNAVAILABLE;
 
-        firewall(settings, hubReachable, checked, items);
+        firewall(hubReachable, checked, items);
         gatewaysAndEdges(now, settings, hubReachable, checked, items);
         backup(now, checked, items);
         certificates(now, settings, checked, items);
         return new Result(checked, items);
     }
 
-    private void firewall(Settings settings, boolean hubReachable, List<String> checked, List<Item> items) {
-        if (settings != null && settings.firewallDryRun) return; // paused on purpose; the setup list says so
+    private void firewall(boolean hubReachable, List<String> checked, List<Item> items) {
+        if (pause.active()) return; // paused on purpose; the setup list says so
         checked.add("firewall");
         if (!hubReachable) {
             items.add(new Item("enforcement_unavailable", null, null, null, null));
