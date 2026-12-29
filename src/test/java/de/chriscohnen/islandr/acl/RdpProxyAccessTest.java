@@ -89,6 +89,7 @@ class RdpProxyAccessTest {
             em.createNativeQuery("DELETE FROM user_resource_grant_ports WHERE port_id = ?1")
                     .setParameter(1, portId).executeUpdate();
             UserResourceGrant.delete("userId", userId);
+            RoleResourceGrant.delete("resourceId", resourceId);
             ResourcePort.deleteById(portId);
             Resource.deleteById(resourceId);
             Site.deleteById(siteId);
@@ -117,6 +118,17 @@ class RdpProxyAccessTest {
     void aUserWhoseAccessWindowHasClosedIsRefused() throws Exception {
         String session = signIn(userId);
         changeUser(userId, u -> u.validUntil = Instant.now().minusSeconds(1));
+
+        assertThat(isServed(session, null)).isFalse();
+    }
+
+    @Test
+    void aDeletedUserIsRefusedEvenWhereEveryoneHasAccess() throws Exception {
+        grantToEveryone();
+        String session = signIn(userId);
+        assertThat(isServed(session, null)).isTrue();
+
+        QuarkusTransaction.requiringNew().run(() -> User.deleteById(userId));
 
         assertThat(isServed(session, null)).isFalse();
     }
@@ -286,6 +298,15 @@ class RdpProxyAccessTest {
         QuarkusTransaction.requiringNew().run(() -> change.accept(User.findById(id)));
     }
 
+    /** Leaves the "Everyone" role as the only way to the resource; it has no member list a deletion could empty. */
+    private void grantToEveryone() {
+        QuarkusTransaction.requiringNew().run(() -> {
+            UserResourceGrant.delete("userId", userId);
+            Role everyone = Role.find("autoAll", true).firstResult();
+            RoleResourceGrant.createNew(everyone.id, resourceId, true).persist();
+        });
+    }
+
     private void changeGrant(Consumer<UserResourceGrant> change) {
         QuarkusTransaction.requiringNew().run(
                 () -> change.accept(UserResourceGrant.findByUserResource(userId, resourceId)));
@@ -305,7 +326,10 @@ class RdpProxyAccessTest {
     }
 
     private BasicWebSocketConnector connector(String session, String previewUserId) {
+        // On the event loop, because the default hands every event to a worker of its
+        // own: a close can then overtake the message that was sent before it.
         return BasicWebSocketConnector.create()
+                .executionModel(BasicWebSocketConnector.ExecutionModel.NON_BLOCKING)
                 .baseUri(baseUri)
                 .path("/api/v1/rdp/proxy/" + portId + (previewUserId == null ? "" : "?as=" + previewUserId))
                 .addHeader("Cookie", SessionFilter.COOKIE_NAME + "=" + session);

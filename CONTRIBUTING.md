@@ -8,11 +8,15 @@ Open a [GitHub Issue](https://github.com/chriscohnen/islandr/issues) for:
 - Feature ideas or suggestions
 - Questions about setup or behaviour
 
-## Pull requests — not accepted
+## Security issues — please report privately
 
-Islandr is a solo project. I use agentic coding to iterate fast and I maintain full control over architecture and code style. Pull requests will be closed without merge, no matter how good the code is. This is not a reflection on your contribution — it's a deliberate project boundary.
+Do not open a public Issue for vulnerabilities. Use "Report a vulnerability" in the repository's Security tab. Please describe the problem without attaching a patch.
 
-If you find a bug and want to share a fix, post it as an Issue with the patch as a code block. I'll apply it myself if it fits.
+## Pull requests and patches — not accepted
+
+Islandr is a solo project. I use agentic coding to iterate fast and I maintain full control over architecture and code style. I also want to remain the sole copyright holder, so that I can decide on future licensing. Pull requests will be closed without merge, no matter how good the code is. This is not a reflection on your contribution — it's a deliberate project boundary.
+
+Please don't post patches or code in Issues either. If you find a bug, describe the cause, the affected location and the expected behaviour in your own words. I'll write the fix myself and am happy to credit you as the reporter.
 
 ## Forks
 
@@ -29,7 +33,7 @@ Dev server (Quarkus live coding):
 
 The `%dev` profile ships with `islandr.admin.user=admin` / `islandr.admin.password=admin` so the local login just works. **In prod the password has no default** — operators must set `ISLANDR_ADMIN_PASSWORD` as an env var, otherwise `/api/v1/auth/login` returns HTTP 503 ("local admin login disabled"). This is deliberate: a known default in containers is a security hole; a loud failure is not.
 
-Tests (1000+, runs in ~25 s after warm start):
+Tests (1800+, runs in ~25 s after warm start):
 
 ```bash
 ./gradlew test
@@ -41,7 +45,7 @@ The test profile uses an in-memory SQLite that's wiped per run (`clean-at-start=
 
 ```
 islandr/
-├── README.md                                # this file
+├── README.md                                # project overview, install guide, screenshots
 ├── CLAUDE.md                                # guidance for Claude Code
 ├── build.gradle.kts                         # Gradle 9.1 / Kotlin DSL
 ├── docs/
@@ -98,5 +102,5 @@ islandr/
 │   │       ├── api/openapi.yml              # hand-written OpenAPI spec for the external API facade (ADR-0026)
 │   │       ├── css/                         # tokens.css + components.css + app.css
 │   │       └── js/                          # Vue 3 modules, no build
-│   └── test/                                # 903 tests, JUnit 5 + RestAssured + AssertJ
+│   └── test/                                # 1800+ tests, JUnit 5 + RestAssured + AssertJ
 ```
