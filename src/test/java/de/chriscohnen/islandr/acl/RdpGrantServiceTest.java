@@ -16,8 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Authorization core for the IronRDP proxy (RdpProxyEndpoint), especially the
  * {@code ?as=} admin-preview path: with {@code bypassAcl=false} the target
  * resolves only when the (impersonated) user actually holds a grant, so a preview
- * reflects that user's real access. The local-admin bypass and the admin check
- * are covered too.
+ * reflects that user's real access. The local-admin bypass is covered too; who may
+ * ask at all, and for how long, is covered by {@link RdpProxyAccessTest}.
  */
 @QuarkusTest
 class RdpGrantServiceTest {
@@ -84,20 +84,6 @@ class RdpGrantServiceTest {
     void resolveTarget_returnsNull_forNonRdpPort() {
         Fixture f = seed();
         assertThat(grants.resolveTarget(f.nonRdpPortId(), f.userWithGrantId(), true)).isNull();
-    }
-
-    @Test
-    @Transactional
-    void isAdmin_reflectsUserFlag() {
-        User admin = User.createNew("Admin " + UUID.randomUUID(), "admin-" + UUID.randomUUID() + "@firma.de");
-        admin.isAdmin = true;
-        admin.persist();
-        User normal = User.createNew("Normal " + UUID.randomUUID(), "normal-" + UUID.randomUUID() + "@firma.de");
-        normal.persist();
-
-        assertThat(grants.isAdmin(admin.id)).isTrue();
-        assertThat(grants.isAdmin(normal.id)).isFalse();
-        assertThat(grants.isAdmin(null)).isFalse();
     }
 
     @Test

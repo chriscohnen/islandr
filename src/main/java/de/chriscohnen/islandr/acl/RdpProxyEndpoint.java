@@ -1,9 +1,6 @@
 package de.chriscohnen.islandr.acl;
 
-import de.chriscohnen.islandr.auth.Session;
 import de.chriscohnen.islandr.auth.SessionFilter;
-import de.chriscohnen.islandr.auth.SessionService;
-import de.chriscohnen.islandr.settings.SettingsService;
 import io.quarkus.websockets.next.OnBinaryMessage;
 import io.quarkus.websockets.next.OnClose;
 import io.quarkus.websockets.next.OnError;
@@ -34,11 +31,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * the IronRDP WASM browser client.
  *
  * The endpoint is at {@code ws[s]://<host>/api/v1/rdp/proxy/<portId>}.
- * Auth is validated from the session cookie on every open (JAX-RS filters
- * do not run on WebSocket upgrade).
+ * JAX-RS filters do not run on a WebSocket upgrade, so {@link RdpGrantService#decide}
+ * checks the session cookie, the user and the access on every open, and
+ * {@link RdpAccessRecheckJob} has it checked again while the connection runs.
  *
  * Message flow per connection:
- *   1. {@link #onOpen}: validate session + ACL grant
+ *   1. {@link #onOpen}: validate session, user and access
  *   2. First binary message from browser: RDCleanPath Request (ASN.1 DER)
  *      → TCP connect to RDP server → X.224 exchange → TLS upgrade
  *      → send RDCleanPath Response (ASN.1 DER) back to browser
@@ -50,9 +48,7 @@ public class RdpProxyEndpoint {
 
     private static final Logger LOG = Logger.getLogger(RdpProxyEndpoint.class);
 
-    @Inject SessionService sessions;
     @Inject RdpGrantService grants;
-    @Inject SettingsService settingsService;
 
     private final ConcurrentHashMap<String, ConnectionState> connections = new ConcurrentHashMap<>();
 
@@ -61,34 +57,36 @@ public class RdpProxyEndpoint {
     @OnOpen
     @Blocking
     public void onOpen(WebSocketConnection conn, @PathParam("portId") String portId) {
-        if (!settingsService.get().ironRdpEnabled) { reject(conn, "browser-RDP is disabled in Settings (ironRdpEnabled=false)"); return; }
+        // An admin previewing another user passes ?as=<userId>, the same param the
+        // my-resources view uses.
+        String previewUserId = queryParam(conn, "as");
+        RdpGrantService.AccessRequest request = new RdpGrantService.AccessRequest(
+                extractSessionCookie(conn), portId,
+                previewUserId == null || previewUserId.isBlank() ? null : previewUserId);
 
-        String token = extractSessionCookie(conn);
-        Session session = token != null ? sessions.findActive(token) : null;
-        if (session == null) { reject(conn, "no valid session cookie on the WebSocket upgrade"); return; }
+        RdpGrantService.Decision decision = grants.decide(request);
+        if (!decision.allowed()) { reject(conn, decision.message()); return; }
 
-        // Whose access applies. Normally the session's own user. When an admin
-        // previews another user (?as=<userId>, same param the my-resources view
-        // uses), resolve against the impersonated user's real grants — no local-admin
-        // bypass — so the preview reflects exactly what that user can reach.
-        String asUserId = queryParam(conn, "as");
-        String effectiveUserId;
-        boolean bypassAcl;
-        if (asUserId != null && !asUserId.isBlank()) {
-            if (!isRequesterAdmin(session)) { reject(conn, "impersonation (?as) requires an admin session"); return; }
-            effectiveUserId = asUserId;
-            bypassAcl = false;
-        } else {
-            effectiveUserId = session.userId;
-            bypassAcl = session.isLocalAdmin();
+        LOG.infof("RDP proxy open: %s, target=%s:%d",
+                decision.message(), decision.target().host(), decision.target().port());
+        connections.put(conn.id(), new ConnectionState(conn, request, decision.target()));
+    }
+
+    /**
+     * Asks again for every open connection and closes those that would no longer
+     * be let in, or whose resource has moved to another address. The proxy
+     * connects from the hub itself, so no firewall rule does this for it.
+     */
+    void endWithdrawnConnections() {
+        for (ConnectionState state : connections.values()) {
+            RdpGrantService.Decision decision = grants.decide(state.request);
+            if (decision.allowed() && decision.target().sameAddressAs(state.target)) continue;
+
+            LOG.infof("RDP proxy closed a running connection to %s:%d: %s", state.target.host(), state.target.port(),
+                    decision.allowed() ? "the resource has moved" : decision.message());
+            teardown(state.conn);
+            state.conn.close().subscribe().with(v -> {});
         }
-
-        RdpGrantService.RdpTarget target = grants.resolveTarget(portId, effectiveUserId, bypassAcl);
-        if (target == null) { reject(conn, "no RDP access for user=" + effectiveUserId + " on portId=" + portId + " (port missing, not RDP, or no grant)"); return; }
-
-        LOG.infof("RDP proxy open: requester=%s effectiveUser=%s target=%s:%d",
-                session.userId, effectiveUserId, target.host(), target.port());
-        connections.put(conn.id(), new ConnectionState(target));
     }
 
     // Quarkus WebSocket Next serialises message handlers per connection,
@@ -205,10 +203,6 @@ public class RdpProxyEndpoint {
         } catch (Exception ignored) {}
     }
 
-    private boolean isRequesterAdmin(Session session) {
-        return session.isLocalAdmin() || grants.isAdmin(session.userId);
-    }
-
     private static String queryParam(WebSocketConnection conn, String name) {
         String query = conn.handshakeRequest().query();
         if (query == null || query.isEmpty()) return null;
@@ -263,12 +257,19 @@ public class RdpProxyEndpoint {
     // ── Per-connection state ─────────────────────────────────────────────────
 
     private static final class ConnectionState {
+        final WebSocketConnection conn;
+        final RdpGrantService.AccessRequest request;
         final RdpGrantService.RdpTarget target;
         volatile boolean handshakeDone = false;
         volatile SSLSocket tlsSocket;
         volatile Thread readerThread;
 
-        ConnectionState(RdpGrantService.RdpTarget target) { this.target = target; }
+        ConnectionState(WebSocketConnection conn, RdpGrantService.AccessRequest request,
+                        RdpGrantService.RdpTarget target) {
+            this.conn = conn;
+            this.request = request;
+            this.target = target;
+        }
 
         void close() {
             if (tlsSocket != null) {

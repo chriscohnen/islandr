@@ -102,7 +102,7 @@ dependencies {
 // broke a Vert.x GraalVM substitution while the JVM tests passed.
 
 group = "de.chriscohnen.islandr"
-version = "1.7.0"
+version = "1.7.1"
 
 java {
     sourceCompatibility = JavaVersion.VERSION_25

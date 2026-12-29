@@ -1,5 +1,6 @@
 package de.chriscohnen.islandr.user;
 
+import de.chriscohnen.islandr.auth.SessionService;
 import de.chriscohnen.islandr.firewall.RulesetService;
 import de.chriscohnen.islandr.peer.Peer;
 import de.chriscohnen.islandr.peer.PeerService;
@@ -30,6 +31,7 @@ public class UserAccessService {
 
     @Inject PeerService peers;
     @Inject RulesetService rulesets;
+    @Inject SessionService sessions;
 
     /**
      * Disables every peer of {@code userId} that is still up and returns how
@@ -38,6 +40,10 @@ public class UserAccessService {
      * <p>Only live peers count: re-running over a user whose devices are
      * already down reports zero and changes nothing, so a caller can audit on
      * the return value without logging the same withdrawal on every tick.
+     *
+     * <p>The user's sessions end with it. {@code SessionFilter} already ignores
+     * them while access is withdrawn, but a session left valid would work again
+     * as soon as the account is unlocked, without a new sign-in.
      *
      * <p>Deliberately one-way. Re-enabling a user does <b>not</b> bring their
      * peers back: some may have been off for unrelated reasons long before the
@@ -53,6 +59,7 @@ public class UserAccessService {
      */
     @Transactional
     public int withdrawPeerAccess(String userId) {
+        sessions.revokeAllForUser(userId, null);
         List<Peer> live = Peer.list("userId = ?1 and enabled = true", userId);
         if (live.isEmpty()) return 0;
         for (Peer p : live) peers.setEnabled(p.id, false);

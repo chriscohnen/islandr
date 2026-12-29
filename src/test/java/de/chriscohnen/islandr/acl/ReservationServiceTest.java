@@ -26,6 +26,7 @@ class ReservationServiceTest {
 
     @Inject ReservationService reservations;
     @Inject AclService acl;
+    @Inject jakarta.persistence.EntityManager em;
 
     /**
      * Builds a site + resource + two ports + two users with a direct grant, so
@@ -250,6 +251,34 @@ class ReservationServiceTest {
      * reservation establishes the slot. Without this, an admin handing three
      * people a role grant would defeat a one-session resource's capacity limit.
      */
+    /** Access that comes from a whole-network grant alone (ADR-0029) is a grant like any other. */
+    @Test
+    void request_withOnlyANetworkGrant_getsASlot() {
+        Fixture f = fixture(1, null, true);
+        String userId = userWithOnlyANetworkGrantTo(f.resourceId());
+
+        assertThat(reservations.request(userId, f.portId(), 60).status).isEqualTo(ResourceReservation.ACTIVE);
+    }
+
+    /** What the DNS resolver asks before it answers for a resource's name. */
+    @Test
+    void canReachNow_withOnlyANetworkGrant_isTrue() {
+        Fixture f = fixture(1, null, true);
+
+        assertThat(acl.canReachNow(userWithOnlyANetworkGrantTo(f.resourceId()), f.resourceId())).isTrue();
+    }
+
+    @Transactional
+    String userWithOnlyANetworkGrantTo(String resourceId) {
+        User u = newUser("net-" + UUID.randomUUID().toString().substring(0, 8));
+        Role role = Role.createNew("NetRole-" + u.name, null);
+        role.persist();
+        em.createNativeQuery("INSERT INTO user_roles (user_id, role_id) VALUES (?1, ?2)")
+                .setParameter(1, u.id).setParameter(2, role.id).executeUpdate();
+        RoleNetworkGrant.createNew(role.id, Resource.<Resource>findById(resourceId).siteId).persist();
+        return u.id;
+    }
+
     @Test
     void canReachPortNow_withGrantButNoReservation_onCapacityLimitedPort_isFalse() {
         Fixture f = fixture(1, null, true);
