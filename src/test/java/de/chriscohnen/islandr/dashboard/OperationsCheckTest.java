@@ -221,6 +221,26 @@ class OperationsCheckTest {
         assertThat(mine("edge_stale")).isEmpty();
     }
 
+    /** The network names the edge, the gateway itself cannot (a site peer has no edgeHubId). */
+    @Test
+    void aGatewayOfANetworkAtAnEdge_isNotSeenHere_soNothingIsSaid() {
+        String unreported = edge(null, true);
+        String reporting = edge(Instant.now(), true);
+        gateway("never", null, true, null);
+        gateway("moved", ago(Duration.ofDays(40)), true, null);
+        gateway("both", null, true, null);
+        tx(() -> {
+            Site.<Site>find("name", tag + "never").firstResult().edgeHubId = unreported;
+            Site.<Site>find("name", tag + "moved").firstResult().edgeHubId = reporting;
+            Site atEdge = Site.createNew(tag + "both-edge", "10.189.0.0/24", null);
+            atEdge.gatewayPeerId = Peer.<Peer>find("name", tag + "both").firstResult().id;
+            atEdge.edgeHubId = unreported;
+            atEdge.persist();
+        });
+        assertThat(mine("gateway_offline")).extracting(i -> i.get("name"))
+                .as("only the network this hub serves itself").containsExactly(tag + "both");
+    }
+
     @Test
     void anUnreachableHubSide_isTheNews_notEveryGateway() {
         gateway("a", ago(Duration.ofHours(3)), true, null);

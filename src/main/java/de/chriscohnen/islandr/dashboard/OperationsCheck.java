@@ -100,6 +100,9 @@ public class OperationsCheck {
 
         Map<String, List<String>> networks = new LinkedHashMap<>();
         for (Site s : Site.<Site>list("gatewayPeerId is not null order by name")) {
+            Peer gateway = Peer.findById(s.gatewayPeerId);
+            // At an edge by its network only: it dials that edge, and no edge reports on such a gateway.
+            if (s.edgeHubId != null && gateway != null && gateway.edgeHubId == null) continue;
             networks.computeIfAbsent(s.gatewayPeerId, k -> new ArrayList<>()).add(s.name);
         }
         networks.forEach((peerId, names) -> {

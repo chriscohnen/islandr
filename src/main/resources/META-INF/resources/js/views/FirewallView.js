@@ -204,7 +204,7 @@ export default defineComponent({
             {{ t('firewall.ruleset_desc') }}
           </div>
         </div>
-        <pre class="conf-block" v-if="data.rulesetText" style="max-height: 600px">{{ data.rulesetText }}</pre>
+        <pre class="conf-block" v-if="data.rulesetText" style="max-height: max(600px, calc(100vh - 400px))">{{ data.rulesetText }}</pre>
         <div v-else class="muted" style="font-family: var(--font-sans); text-transform: none; letter-spacing: 0; font-size: var(--text-sm)">
           {{ t('firewall.ruleset_empty') }}
         </div>
