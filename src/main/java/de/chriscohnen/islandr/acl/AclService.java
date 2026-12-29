@@ -9,8 +9,9 @@ import java.util.List;
 
 /**
  * Resource-level (not port-level) access check: does this user have *any*
- * grant on this resource — a concrete {@link RoleResourceGrant} or a
- * type-based {@link RoleResourceTypeGrant} (ADR-0022) — through any role
+ * grant on this resource — a concrete {@link RoleResourceGrant}, a
+ * type-based {@link RoleResourceTypeGrant} (ADR-0022) or a whole-network
+ * {@link RoleNetworkGrant} (ADR-0029) — through any role
  * they belong to, including "Everyone" auto-all roles (ADR-0013)?
  *
  * <p>Same role-resolution semantics as {@code MyAccessResource.resolveResources}
@@ -40,6 +41,11 @@ public class AclService {
                 "  OR EXISTS (SELECT 1 FROM role_resource_type_grants g " +
                 "          JOIN roles ro ON ro.id = g.role_id AND ro.auto_all = 1 " +
                 "          WHERE g.site_id = r.site_id AND g.resource_type = r.type)" +
+                // Whole-network grant (ADR-0029): every resource of the site.
+                "  OR EXISTS (SELECT 1 FROM role_network_grants g " +
+                "          WHERE g.site_id = r.site_id AND (" +
+                "            g.role_id IN (SELECT ur.role_id FROM user_roles ur WHERE ur.user_id = ?1)" +
+                "            OR g.role_id IN (SELECT ro.id FROM roles ro WHERE ro.auto_all = 1)))" +
                 // Direct User→Resource grant (ADR-0024) — bypasses the role
                 // model entirely, so it's keyed on userId directly, no
                 // user_roles join needed. This EXISTS clause was missing

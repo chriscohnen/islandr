@@ -1,5 +1,7 @@
 package de.chriscohnen.islandr.user;
 
+import de.chriscohnen.islandr.auth.Session;
+import de.chriscohnen.islandr.auth.SessionService;
 import de.chriscohnen.islandr.peer.Peer;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
@@ -28,12 +30,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 class UserAccessServiceTest {
 
     @Inject UserAccessService access;
+    @Inject SessionService sessions;
 
     @BeforeEach
     @AfterEach
     @Transactional
     void wipe() {
         Peer.deleteAll();
+        Session.deleteAll();
         User.deleteAll();
     }
 
@@ -70,6 +74,20 @@ class UserAccessServiceTest {
         access.withdrawPeerAccess(victim);
 
         assertThat(enabledOf(other)).isTrue();
+    }
+
+    /** Otherwise unlocking the account later would bring its old sign-ins back to life. */
+    @Test
+    void withdrawingAccessEndsTheUsersSessions() {
+        String victim = createUser();
+        String bystander = createUser();
+        String ended = sessions.create(Session.MICROSOFT, "victim", victim).id;
+        String kept = sessions.create(Session.MICROSOFT, "bystander", bystander).id;
+
+        access.withdrawPeerAccess(victim);
+
+        assertThat(sessions.findActive(ended)).isNull();
+        assertThat(sessions.findActive(kept)).isNotNull();
     }
 
     @Transactional

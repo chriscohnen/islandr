@@ -74,13 +74,15 @@ public class AclResolutionService {
                     "WHERE g.role_id IN ?1", roleIds, resourceId, null)) return true;
         }
 
-        // Direct user grants (ADR-0024) name the user, so they bypass roles.
-        return count("SELECT COUNT(*) FROM user_resource_grants g " +
-                "WHERE g.user_id = ?1 AND g.resource_id = ?2 " +
-                "AND (g.all_ports = TRUE OR EXISTS (" +
-                "  SELECT 1 FROM user_resource_grant_ports ugp " +
-                "  WHERE ugp.grant_id = g.id AND ugp.port_id = ?3" +
-                "))", List.of(userId), resourceId, portId);
+        // Direct user grants (ADR-0024) name the user, so they bypass roles. Their
+        // deadline counts here as it does in RuleBuilder, not only once
+        // UserGrantExpiryJob has removed the row.
+        UserResourceGrant direct = UserResourceGrant.findByUserResource(userId, resourceId);
+        if (direct == null || (direct.validUntil != null && !direct.validUntil.isAfter(Instant.now()))) return false;
+        return direct.allPorts || ((Number) em.createNativeQuery(
+                        "SELECT COUNT(*) FROM user_resource_grant_ports WHERE grant_id = ?1 AND port_id = ?2")
+                .setParameter(1, direct.id).setParameter(2, portId)
+                .getSingleResult()).intValue() > 0;
     }
 
     /**
