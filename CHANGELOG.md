@@ -8,6 +8,14 @@ Where a change has a rationale worth reading before you rely on it, the linked A
 
 ---
 
+## 1.7.1
+
+- Security: browser RDP now checks the user, not only the sign-in. A user who had been disabled or deleted, or whose access window had closed, could still open a connection for as long as an earlier sign-in was valid (up to 12 hours). The same check applies to an admin who previews another user's access, and to the user being previewed. Only installations that switched browser RDP on are affected; it is off by default. This gap was reported by Ugur Celik (ucsurf). Thank you.
+- Security: a running browser-RDP connection now ends within about 15 seconds when the access behind it does: the user is disabled or expires, the grant or the reservation ends, the sign-in ends (at the latest 12 hours after signing in), browser RDP is switched off, or the resource moves to another address.
+- Security: browser RDP now follows two rules the firewall already applied to RDP through the tunnel: a capacity-limited port needs a reservation, and a direct grant ends at its deadline, not up to a minute later.
+- Changed: disabling a user, or letting their access expire, also ends their sign-ins. After the account is unlocked they sign in again.
+- Fixed: users who reach a resource only through a whole-network grant can now reserve its capacity-limited ports, and the hub's DNS answers them for its name.
+
 ## 1.7.0
 
 - Fixed: the masquerade rule for a partner site now names the tunnel network (`10.77.140.0/24`) instead of the hub's own address with the prefix (`10.77.140.1/24`). nftables masked the host bits, so traffic behaved the same; the ruleset text was wrong.
