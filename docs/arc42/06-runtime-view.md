@@ -104,7 +104,7 @@ On startup, Islandr runs the following initialization sequence (relevant for ops
 2. **AdminBootstrap** — if `ISLANDR_ADMIN_PASSWORD` is set and no admin user exists, creates the local admin.
 3. **`tls` keystore** — loads the managed or uploaded certificate; where none exists and the hub has no domain, issues a self-signed certificate for `hub.<zone>` and the configured alias. Swappable later at runtime without a restart ([ADR-0015](../adr/0015-tls-certificate-management.md)).
 4. **FirewallBootstrap** — reads current DB state and applies the full nftables ruleset (unless `islandr.firewall.boot-apply=false`), then removes the fail-closed boot table that has kept the hub from forwarding since before `wg-quick` ([ADR-0031](../adr/0031-fail-closed-boot-ruleset.md)).
-5. **ActivityPoller** — starts the 30-second polling loop; `hosthealth` and, when enabled, the `acme` renewal check start on their own schedules.
+5. **ActivityPoller** — starts the 30-second polling loop; `hosthealth` and, when enabled, the `acme` renewal check start on their own schedules, the latter 30 seconds later, when the hub answers HTTP-01 requests.
 6. **`dns` resolver** — binds UDP/TCP 53 on the tunnel address only, when enabled in Settings.
 7. **HTTP server** — Quarkus starts accepting requests on port 8080.
 

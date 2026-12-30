@@ -68,6 +68,7 @@ class FirewallTest {
         s.stderrText = null;
         // Reset the mock so apply-count comparisons start at 0.
         mock().resetForTests();
+        de.chriscohnen.islandr.settings.Settings.<de.chriscohnen.islandr.settings.Settings>findById(de.chriscohnen.islandr.settings.Settings.SINGLETON_ID).peerSelfShareEnabled = true;
     }
 
     // Without this, the last test method's rows (e.g. a Peer hardcoded at
@@ -78,6 +79,7 @@ class FirewallTest {
     @Transactional
     void teardown() {
         wipeAclRows();
+        de.chriscohnen.islandr.settings.Settings.<de.chriscohnen.islandr.settings.Settings>findById(de.chriscohnen.islandr.settings.Settings.SINGLETON_ID).peerSelfShareEnabled = false;
         // Role.deleteAll() above also removes the RoleBootstrap-seeded
         // "Everyone" auto_all role. Reseed only here, after the class's own
         // tests are done (some of them deliberately create their own

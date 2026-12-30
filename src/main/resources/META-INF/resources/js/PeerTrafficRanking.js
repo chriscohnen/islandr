@@ -80,7 +80,7 @@ export default defineComponent({
       <div v-if="loading" class="muted">{{ t('common.loading') }}</div>
       <div v-else-if="error" class="error-banner">{{ error }}</div>
       <template v-else>
-        <div class="muted" style="font-size: var(--text-xs); margin-bottom: var(--space-3)">
+        <div class="mono muted" style="font-size: var(--text-xs); margin-bottom: var(--space-3)">
           {{ formatRange(result.fromDay, result.toDay) }}
         </div>
         <div v-if="result.peers.length === 0" class="muted">{{ t('traffic.empty') }}</div>

@@ -17,9 +17,9 @@ public final class AllowedIpsCalculator {
      * @param allowedIpsMode "AUTO" or "MANUAL"
      * @param manualValue    raw AllowedIPs string used verbatim when allowedIpsMode is MANUAL;
      *                       ignored (may be null) when allowedIpsMode is AUTO
-     * @param wgSubnet       VPN IPv4 subnet, e.g. "10.8.0.0/24" (required for SPLIT+AUTO);
-     *                       omitted when {@code splitSupernet} already covers it
-     * @param wgSubnet6      VPN IPv6 subnet, e.g. "fd11::/64", or null for IPv4-only
+     * @param wgSubnet       VPN IPv4 subnet, e.g. "10.8.0.0/24"; omitted when {@code splitSupernet}
+     *                       already covers it, and null on a hub without IPv4
+     * @param wgSubnet6      VPN IPv6 subnet, e.g. "fd11::/64", or null on a hub without IPv6
      * @param splitSupernet  admin-declared supernet CIDR sized to cover current and future
      *                       site networks, or null/blank if not configured (SPLIT+AUTO only)
      * @param siteCidrs      CIDR of every site with an enabled gateway peer, regardless of
@@ -33,27 +33,44 @@ public final class AllowedIpsCalculator {
      * @param includeDns     whether this peer's config writes a DNS line at all
      *                       (Peer.includeDns); the DNS host-route fix-up only matters when
      *                       a DNS line is actually written
+     * @param deviceHasIpv4  whether the device has an IPv4 address in the tunnel
+     *
+     * <p>BR-050: a split tunnel lists no IPv4 network when the hub or the device has no IPv4 there.
+     * Such a route could carry nothing, and it would take the traffic away from where it works today:
+     * a public DNS server, or the network the device is in. A full tunnel keeps {@code 0.0.0.0/0}
+     * as long as the hub has IPv4, because its promise is that nothing goes past it.
      */
     public static String compute(String tunnelMode, String allowedIpsMode, String manualValue,
                                   String wgSubnet, String wgSubnet6, String splitSupernet,
                                   List<String> siteCidrs,
-                                  String dnsValue, boolean includeDns) {
+                                  String dnsValue, boolean includeDns, boolean deviceHasIpv4) {
         if ("MANUAL".equals(allowedIpsMode)) {
             return manualValue;
         }
 
+        boolean hubHasIpv4 = hasValue(wgSubnet);
         List<String> parts = new ArrayList<>();
         if ("FULL".equals(tunnelMode)) {
-            parts.add("0.0.0.0/0");
+            if (hubHasIpv4) parts.add("0.0.0.0/0");
             if (hasValue(wgSubnet6)) parts.add("::/0");
         } else {
-            if (!supernetCovers(splitSupernet, wgSubnet)) parts.add(wgSubnet);
+            if (hubHasIpv4 && !supernetCovers(splitSupernet, wgSubnet)) parts.add(wgSubnet);
             if (hasValue(wgSubnet6)) parts.add(wgSubnet6);
             if (hasValue(splitSupernet)) parts.add(splitSupernet.trim());
             appendSiteCidrsNotCoveredBySupernet(parts, siteCidrs, splitSupernet);
             appendDnsHostRoutesIfNeeded(parts, dnsValue, includeDns);
+            if (!hubHasIpv4 || !deviceHasIpv4) parts.removeIf(p -> !p.contains(":"));
         }
         return String.join(", ", parts);
+    }
+
+    /** The list for a device that has an address in every family the hub carries. */
+    public static String compute(String tunnelMode, String allowedIpsMode, String manualValue,
+                                  String wgSubnet, String wgSubnet6, String splitSupernet,
+                                  List<String> siteCidrs,
+                                  String dnsValue, boolean includeDns) {
+        return compute(tunnelMode, allowedIpsMode, manualValue, wgSubnet, wgSubnet6, splitSupernet,
+                siteCidrs, dnsValue, includeDns, true);
     }
 
     /**

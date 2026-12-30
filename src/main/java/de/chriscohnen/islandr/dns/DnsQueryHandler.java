@@ -64,6 +64,16 @@ public class DnsQueryHandler {
     private static final Resolution NOT_MANAGED = new Resolution.NotManaged();
     private static final Resolution NXDOMAIN = new Resolution.NxDomain();
 
+    /** The peer behind a tunnel address, whatever the spelling: Java names an IPv6 source in its long
+     *  form, and a row from before V115 may hold another one than {@link IpSubnet#canonicalAddress}. */
+    private static Peer peerAt(String sourceIp) {
+        String ip = IpSubnet.canonicalAddress(sourceIp);
+        Peer exact = Peer.<Peer>find("assignedIp = ?1 or assignedIpv6 = ?1", ip).firstResult();
+        if (exact != null || ip == null || !ip.contains(":")) return exact;
+        return Peer.<Peer>list("assignedIpv6 is not null").stream()
+                .filter(p -> ip.equals(IpSubnet.canonicalAddress(p.assignedIpv6))).findFirst().orElse(null);
+    }
+
     @Transactional
     public Resolution resolve(String queriedName, String sourceIp) {
         Settings s = settingsSvc.get();
@@ -80,7 +90,7 @@ public class DnsQueryHandler {
 
         // Resolved once, shared by the peer-name and resource-grant paths
         // below — both need "who is asking".
-        Peer sourcePeer = Peer.<Peer>find("assignedIp = ?1 or assignedIpv6 = ?1", sourceIp).firstResult();
+        Peer sourcePeer = peerAt(sourceIp);
 
         // peer-dns-name-gated-by-self-share: a peer's own name resolves for
         // its owner and anyone with a live self-share on it (or
@@ -197,7 +207,7 @@ public class DnsQueryHandler {
     @Transactional
     public Resolution resolveReverse(String queriedName, String sourceIp) {
         Settings s = settingsSvc.get();
-        Peer sourcePeer = Peer.<Peer>find("assignedIp = ?1 or assignedIpv6 = ?1", sourceIp).firstResult();
+        Peer sourcePeer = peerAt(sourceIp);
         return reverse(s, queriedName, sourcePeer, false);
     }
 
@@ -225,8 +235,7 @@ public class DnsQueryHandler {
         String ip = addr.getHostAddress();
         String zone = normalizeZone(s.dnsResolverZone);
 
-        String hub = hubAddress(s);
-        if ((hub != null && sameAddress(hub, addr)) || sameAddress(hubAddress6(s), addr)) {
+        if (sameAddress(s.hubIp4(), addr) || sameAddress(s.hubIp6(), addr)) {
             return new Resolution.Answer(ip, HUB_LABEL + "." + zone, null);
         }
 
@@ -254,8 +263,7 @@ public class DnsQueryHandler {
     }
 
     private static boolean inTunnelSubnet(Settings s, String ip) {
-        for (String cidr : new String[] {s.wgSubnet, s.wgSubnet6}) {
-            if (cidr == null || cidr.isBlank()) continue;
+        for (String cidr : s.tunnelSubnets()) {
             try {
                 if (IpSubnet.parse(cidr).contains(ip)) return true;
             } catch (RuntimeException ignored) {
@@ -406,12 +414,12 @@ public class DnsQueryHandler {
         boolean isHub = name.equals(hubName) || (alias != null && name.equals(alias));
         if (!isHub) return null;
 
-        String ip = hubAddress(s);
+        String ip4 = s.hubIp4(), ip6 = s.hubIp6();
         // No tunnel address to answer with (subnet unset or unparseable) is not
         // an NXDOMAIN for a name we own — it is us having nothing to say. Fall
         // through so the query takes its normal course instead of a lie.
-        if (ip == null) return null;
-        return new Resolution.Answer(ip, name, null, hubAddress6(s));
+        if (ip4 == null && ip6 == null) return null;
+        return ip4 == null ? new Resolution.Answer(ip6, name, null) : new Resolution.Answer(ip4, name, null, ip6);
     }
 
     /** The name(s) that currently resolve to the hub itself — the fixed
@@ -422,34 +430,13 @@ public class DnsQueryHandler {
      *  System → DNS page — never claims a name resolves that the real
      *  {@link #resolve} path would actually refuse. */
     private List<String> hubLabels(Settings s) {
-        if (!s.dnsResolverEnabled || hubAddress(s) == null) return List.of();
+        if (!s.dnsResolverEnabled || s.hubIp4() == null && s.hubIp6() == null) return List.of();
         List<String> labels = new ArrayList<>();
         labels.add(HUB_LABEL + "." + normalizeZone(s.dnsResolverZone));
         if (s.dnsHubAlias != null && !s.dnsHubAlias.isBlank()) {
             labels.add(normalizeName(s.dnsHubAlias));
         }
         return labels;
-    }
-
-    /** The hub's IPv6 tunnel address (network + 1 of the IPv6 subnet), if one is configured. */
-    private static String hubAddress6(Settings s) {
-        if (s.wgSubnet6 == null || s.wgSubnet6.isBlank()) return null;
-        try {
-            return IpSubnet.parse(s.wgSubnet6).networkAddress();
-        } catch (Exception ex) {
-            return null;
-        }
-    }
-
-    /** The hub's tunnel address, by the same network+1 convention the peer
-     *  configs and the Atlas graph already use. */
-    private static String hubAddress(Settings s) {
-        if (s.wgSubnet == null || s.wgSubnet.isBlank()) return null;
-        try {
-            return IpSubnet.parse(s.wgSubnet).networkAddress();
-        } catch (Exception ex) {
-            return null;
-        }
     }
 
     /**
@@ -514,9 +501,7 @@ public class DnsQueryHandler {
         if (target.userId == null) return true; // site/gateway peer — infrastructure, not a personal device
         if (sourcePeer == null || sourcePeer.userId == null) return false; // no identity to check a share against
         if (target.userId.equals(sourcePeer.userId)) return true; // the owner's own other devices
-        return PeerSelfShare.find(
-                "ownerPeerId = ?1 and targetUserId = ?2 and revokedAt is null and validUntil > ?3",
-                target.id, sourcePeer.userId, Instant.now()).firstResult() != null;
+        return PeerSelfShare.reaches(sourcePeer.userId, target.id, Instant.now());
     }
 
     /**
@@ -681,8 +666,9 @@ public class DnsQueryHandler {
      *  configuration — one transactional read, since callers off the request
      *  thread (the resolver's own socket loops) must not touch entities
      *  directly. {@code zone} is always the *effective* zone (falls back to
-     *  {@link #DEFAULT_ZONE} when unset), never null. */
-    public record ResolverConfig(boolean enabled, String wgSubnet, String zone, List<String> upstreams) {}
+     *  {@link #DEFAULT_ZONE} when unset), never null. {@code listenAddresses}
+     *  are the hub's own tunnel addresses, IPv4 first (BR-050). */
+    public record ResolverConfig(boolean enabled, List<String> listenAddresses, String zone, List<String> upstreams) {}
 
     @Transactional
     public ResolverConfig currentConfig() {
@@ -710,7 +696,9 @@ public class DnsQueryHandler {
             }
         }
         if (upstreams.isEmpty()) upstreams = DEFAULT_UPSTREAMS;
-        return new ResolverConfig(s.dnsResolverEnabled, s.wgSubnet, normalizeZone(s.dnsResolverZone), upstreams);
+        List<String> addresses = java.util.stream.Stream.of(s.hubIp4(), s.hubIp6())
+                .filter(java.util.Objects::nonNull).toList();
+        return new ResolverConfig(s.dnsResolverEnabled, addresses, normalizeZone(s.dnsResolverZone), upstreams);
     }
 
     /** Full DNS name (e.g. {@code "laptop-2.islandr.internal"}) for each of

@@ -1,5 +1,6 @@
 package de.chriscohnen.islandr.peer;
 
+import de.chriscohnen.islandr.settings.Settings;
 import io.quarkus.hibernate.orm.panache.PanacheEntityBase;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -29,6 +30,8 @@ import java.util.UUID;
 @Entity
 @Table(name = "peer_self_shares")
 public class PeerSelfShare extends PanacheEntityBase {
+
+    private static final String LIVE = "revokedAt is null and validUntil > ?1";
 
     @Id
     @Column(name = "id", nullable = false, length = 36)
@@ -70,9 +73,8 @@ public class PeerSelfShare extends PanacheEntityBase {
         return s;
     }
 
-    /** True when this row confers access at {@code now} — the single
-     *  condition {@link de.chriscohnen.islandr.firewall.RuleBuilder} checks
-     *  before rendering a rule for it. */
+    /** True when this row has neither run out nor been revoked at {@code now}. Whether
+     *  it opens anything also depends on the admin's switch, see {@link #live}. */
     public boolean isLiveAt(Instant now) {
         return revokedAt == null && validUntil.isAfter(now);
     }
@@ -84,8 +86,25 @@ public class PeerSelfShare extends PanacheEntityBase {
         return list("ownerPeerId", ownerPeerId);
     }
 
+    /** The shares that open something at {@code now}: none while the admin has sharing switched off
+     *  (BR-051), whatever the rows say. */
     public static List<PeerSelfShare> live(Instant now) {
-        return list("revokedAt is null and validUntil > ?1", now);
+        return allowed() ? list(LIVE, now) : List.of();
+    }
+
+    /** Whether this user currently reaches a port on that peer through a share. */
+    public static boolean reaches(String targetUserId, String ownerPeerId, Instant now) {
+        return allowed() && count(LIVE + " and ownerPeerId = ?2 and targetUserId = ?3", now, ownerPeerId, targetUserId) > 0;
+    }
+
+    /** Ends every running share. One that ran out or was revoked keeps its own date. */
+    static int endRunning(Instant now) {
+        return update("revokedAt = ?1 where " + LIVE, now);
+    }
+
+    private static boolean allowed() {
+        Settings s = Settings.findById(Settings.SINGLETON_ID);
+        return s != null && s.peerSelfShareEnabled;
     }
 
     /** Count of live shares per owner peer, for a whole device list in one
@@ -94,7 +113,7 @@ public class PeerSelfShare extends PanacheEntityBase {
      *  once per row. Peers with zero live shares are simply absent from the
      *  returned map rather than present with a zero. */
     public static java.util.Map<String, Long> liveCountsByOwnerPeerIds(List<String> ownerPeerIds, Instant now) {
-        if (ownerPeerIds.isEmpty()) return java.util.Map.of();
+        if (ownerPeerIds.isEmpty() || !allowed()) return java.util.Map.of();
         List<PeerSelfShare> rows = list(
                 "ownerPeerId in ?1 and revokedAt is null and validUntil > ?2", ownerPeerIds, now);
         java.util.Map<String, Long> counts = new java.util.HashMap<>();

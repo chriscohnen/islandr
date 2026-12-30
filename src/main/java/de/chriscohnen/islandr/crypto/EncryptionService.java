@@ -108,6 +108,7 @@ public class EncryptionService {
         }
     }
 
+    /** @throws UnreadableSecretException when this hub's key does not open the value, or there is none */
     public String decrypt(String stored) {
         try {
             byte[] raw = Base64.getDecoder().decode(stored.substring(PREFIX.length()));
@@ -117,7 +118,7 @@ public class EncryptionService {
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
             return new String(cipher.doFinal(ct), StandardCharsets.UTF_8);
         } catch (Exception e) {
-            throw new IllegalStateException("Decryption failed — wrong key or corrupted data", e);
+            throw new UnreadableSecretException(e);
         }
     }
 

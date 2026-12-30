@@ -1,5 +1,7 @@
 package de.chriscohnen.islandr.admin;
 
+import de.chriscohnen.islandr.crypto.EncryptionService;
+import de.chriscohnen.islandr.crypto.UnreadableSecretException;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
@@ -19,6 +21,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * The export's table dump (format version 3): every column of every table,
@@ -96,9 +99,14 @@ public class ConfigTables {
     static final Set<String> SECRET_TABLES = Set.of("api_keys", "api_key_scopes", "webhooks", "webauthn_credentials");
 
     private static final String SETTINGS = "settings";
+    private static final String DEVICE_KEY = "peers.private_key_pem";
     private static final String BLOB_KEY = "b64";
 
+    /** Marks a value that is encrypted in the database and readable in the backup file (BR-055). */
+    private static final String SECRET_KEY = "secret";
+
     @Inject EntityManager em;
+    @Inject EncryptionService encryption;
 
     /** Every table the export carries, in a stable order. */
     List<String> tables(Connection c) throws SQLException {
@@ -144,6 +152,20 @@ public class ConfigTables {
 
     @Transactional
     public Map<String, List<Map<String, Object>>> dump(boolean includePrivateKeys, boolean includePresharedKeys) {
+        return dump(includePrivateKeys, includePresharedKeys, false);
+    }
+
+    /**
+     * Everything, with the values this hub keeps encrypted written readable, so that a hub with
+     * another {@code ISLANDR_ENCRYPTION_KEY} can store them under its own (BR-055, ADR-0038).
+     * <b>Only for a file that is encrypted as a whole.</b>
+     */
+    @Transactional
+    public Map<String, List<Map<String, Object>>> dumpForEncryptedFile() {
+        return dump(true, true, true);
+    }
+
+    private Map<String, List<Map<String, Object>>> dump(boolean includePrivateKeys, boolean includePresharedKeys, boolean readable) {
         em.flush();
         Map<String, List<Map<String, Object>>> out = new LinkedHashMap<>();
         em.unwrap(Session.class).doWork(c -> {
@@ -160,6 +182,8 @@ public class ConfigTables {
                             Object v = rs.getObject(i);
                             if (v instanceof byte[] bytes) {
                                 v = Map.of(BLOB_KEY, Base64.getEncoder().encodeToString(bytes));
+                            } else if (readable && v instanceof String s && encryption.isEncrypted(s)) {
+                                v = readable(s);
                             }
                             row.put(col, v);
                         }
@@ -172,15 +196,27 @@ public class ConfigTables {
         return out;
     }
 
+    /** A value this hub cannot read itself travels as it is: the backup must not fail over it. */
+    private Object readable(String stored) {
+        try {
+            return Map.of(SECRET_KEY, encryption.decrypt(stored));
+        } catch (UnreadableSecretException e) {
+            return stored;
+        }
+    }
+
     /**
      * Replaces the content of every table the file carries; a table the file does
      * not mention is left as it is. Foreign keys are checked once, at commit, so
      * the order rows go in and out does not matter and the sites-and-peers cycle
      * needs no special care. A violation at commit fails the whole import, which
      * rolls back — the existing configuration survives a bad file.
+     *
+     * @return the values this hub cannot use, counted by {@code table.column} (BR-055); empty when all is well
      */
     @Transactional
-    public void restore(Map<String, List<Map<String, Object>>> tables) {
+    public Map<String, Integer> restore(Map<String, List<Map<String, Object>>> tables) {
+        Map<String, Integer> unreadable = new TreeMap<>();
         em.flush();
         em.unwrap(Session.class).doWork(c -> {
             try (Statement st = c.createStatement()) {
@@ -201,14 +237,15 @@ public class ConfigTables {
             for (String table : present) {
                 Set<String> known = columns(c, table);
                 if (SETTINGS.equals(table)) {
-                    restoreSettings(c, tables.get(table), known);
+                    restoreSettings(c, tables.get(table), known, unreadable);
                     continue;
                 }
-                for (Map<String, Object> row : tables.get(table)) insert(c, table, row, known);
+                for (Map<String, Object> row : tables.get(table)) insert(c, table, row, known, unreadable);
             }
             requireFirewallSafe(c, present);
         });
         em.clear();
+        return unreadable;
     }
 
     /** Columns whose value is written into the firewall ruleset as it stands, and what each must be. */
@@ -275,7 +312,8 @@ public class ConfigTables {
     }
 
     /** A column the file has and this schema no longer does is dropped; one the file lacks gets its default. */
-    private void insert(Connection c, String table, Map<String, Object> row, Set<String> known) throws SQLException {
+    private void insert(Connection c, String table, Map<String, Object> row, Set<String> known,
+                        Map<String, Integer> unreadable) throws SQLException {
         List<String> cols = new ArrayList<>();
         for (String col : row.keySet()) {
             if (known.contains(col) && !excludedColumn(table, col, true)) cols.add(col);
@@ -285,12 +323,13 @@ public class ConfigTables {
         for (int i = 0; i < cols.size(); i++) sql.append(i == 0 ? "" : ", ").append('"').append(cols.get(i)).append('"');
         sql.append(") VALUES (").append("?, ".repeat(cols.size() - 1)).append("?)");
         try (PreparedStatement ps = c.prepareStatement(sql.toString())) {
-            for (int i = 0; i < cols.size(); i++) ps.setObject(i + 1, fromJson(row.get(cols.get(i))));
+            for (int i = 0; i < cols.size(); i++) ps.setObject(i + 1, toStore(table, cols.get(i), row.get(cols.get(i)), unreadable));
             ps.executeUpdate();
         }
     }
 
-    private void restoreSettings(Connection c, List<Map<String, Object>> rows, Set<String> known) throws SQLException {
+    private void restoreSettings(Connection c, List<Map<String, Object>> rows, Set<String> known,
+                                 Map<String, Integer> unreadable) throws SQLException {
         if (rows.isEmpty()) return;
         Map<String, Object> row = rows.get(0);
         List<String> cols = new ArrayList<>();
@@ -303,15 +342,27 @@ public class ConfigTables {
         try (PreparedStatement ps = c.prepareStatement(sql.toString())) {
             ps.setObject(1, java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")
                     .withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.now()));
-            for (int i = 0; i < cols.size(); i++) ps.setObject(i + 2, fromJson(row.get(cols.get(i))));
+            for (int i = 0; i < cols.size(); i++) ps.setObject(i + 2, toStore(SETTINGS, cols.get(i), row.get(cols.get(i)), unreadable));
             ps.executeUpdate();
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private static Object fromJson(Object v) {
+    private Object toStore(String table, String column, Object v, Map<String, Integer> unreadable) {
         if (v instanceof Map<?, ?> m && m.get(BLOB_KEY) instanceof String s) {
             return Base64.getDecoder().decode(s);
+        }
+        if (v instanceof Map<?, ?> m && m.get(SECRET_KEY) instanceof String s) {
+            if (encryption.isConfigured()) return encryption.encrypt(s);
+            // Without a key, other secrets are stored as they are, as this hub does with new ones. A
+            // device key is not: the setting "encrypted" promises that none lies readable in the database.
+            if (!DEVICE_KEY.equals(table + "." + column)) return s;
+            unreadable.merge(DEVICE_KEY, 1, Integer::sum);
+            return null;
+        }
+        // Encrypted by the hub the file comes from: a backup from before 1.9.0, or an export. It is
+        // kept even if it cannot be read here, so that adding the old key is enough to read it again.
+        if (v instanceof String s && encryption.isEncrypted(s) && readable(s) instanceof String) {
+            unreadable.merge(table + "." + column, 1, Integer::sum);
         }
         return v;
     }

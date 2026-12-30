@@ -149,18 +149,15 @@ class PeerHubAssignmentTest {
                 .body(containsString("edge hub not found"));
     }
 
-    /** A site gateway peer is the far end of a site-to-site link to the hub it
-     *  dials. Assigning it to an edge would claim the edge renders site-to-site
-     *  rules, which it does not — so the request is refused rather than
-     *  quietly stored. */
+    /** Refused until 1.9.0. What else follows from it is in GatewayAtEdgeTest. */
     @Test
-    void aSitePeerCannotBeAssignedToAnEdge() {
+    void aSitePeerCanBeAssignedToAnEdge() {
         String ip = nextIp();
         String edgeId = createEdge();
         given().contentType("application/json").body(createBody(ip, "site", edgeId))
                 .when().post("/api/v1/peers")
-                .then().statusCode(400)
-                .body(containsString("only meaningful for client peers"));
+                .then().statusCode(201)
+                .body("peer.edgeHubId", is(edgeId));
     }
 
     // ── 2. Not changeable ─────────────────────────────────────────────────

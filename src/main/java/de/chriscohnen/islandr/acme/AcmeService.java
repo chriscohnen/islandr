@@ -57,10 +57,51 @@ public class AcmeService {
     // how fast a given DNS provider actually propagates.
     @ConfigProperty(name = "islandr.acme.dns-propagation-wait") Duration dnsPropagationWait;
 
-    /** True when ACME mode is on and the current certificate is missing or due
-     *  for renewal — what both the boot check and the daily scheduler ask. */
+    /** True when ACME mode is on, the current certificate is missing or due for
+     *  renewal, and no order is waiting for an admin's TXT record (BR-052). */
     public boolean renewalDue() {
-        return store.renewalDue(renewalWindowDays);
+        return store.renewalDue(renewalWindowDays) && !waitingForManualDns();
+    }
+
+    /**
+     * Whether the TXT value shown to the admin can still lead to a certificate.
+     * Every new order has a value of its own, so placing one now would make the
+     * record they may just have added a wrong one. The server decides: it drops
+     * an order nobody answered after some days (R-168). Without an answer from
+     * it the value stays.
+     */
+    private boolean waitingForManualDns() {
+        AcmeSettingsStore.PendingManualDns pending = store.manualDnsPendingFor(standardRecordName(store.domain()));
+        if (pending == null) return false;
+        try {
+            JsonNode order = connect().client().postAsGet(pending.orderUrl()).body();
+            String status = order.path("status").asText();
+            return List.of("pending", "ready", "processing").contains(status);
+        } catch (AcmeException e) {
+            if (List.of(403, 404, 410).contains(e.httpStatus())) return false;
+            LOG.warnf("ACME: could not ask about the order waiting for its TXT record, keeping it: %s", e.getMessage());
+            return true;
+        }
+    }
+
+    /** A client that is signed in to the ACME account, which is created if there is none. */
+    private record Connection(AcmeClient client, AcmeClient.Directory dir, String thumbprint) {}
+
+    private Connection connect() {
+        try {
+            KeyPair accountKeyPair = store.ensureAccountKey();
+            ECPublicKey publicKey = (ECPublicKey) accountKeyPair.getPublic();
+            AcmeClient client = new AcmeClient(http, accountKeyPair.getPrivate(),
+                    new LinkedHashMap<>(Map.of("jwk", Jws.jwk(publicKey))));
+            AcmeClient.Directory dir = client.directory(directoryUrl);
+            client.primeNonce(dir.newNonce());
+            client.useAccountUrl(ensureAccount(client, dir));
+            return new Connection(client, dir, Jws.thumbprint(publicKey));
+        } catch (AcmeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new AcmeException("could not sign in to the ACME account", e);
+        }
     }
 
     /**
@@ -77,9 +118,10 @@ public class AcmeService {
      * to the admin. {@link #continueManualDnsChallenge()} finishes the flow
      * once they've added it.
      *
+     * @return true with a new certificate in place, false when it now waits for that record
      * @throws AcmeException on any protocol failure, after recording it
      */
-    public void issueCertificate() {
+    public boolean issueCertificate() {
         String domain = store.domain();
         if (domain == null || domain.isBlank()) {
             throw new AcmeException("no acmeDomain configured");
@@ -88,20 +130,13 @@ public class AcmeService {
         try {
             validateDnsConfig(dnsCfg);
 
-            KeyPair accountKeyPair = store.ensureAccountKey();
-            AcmeClient client = new AcmeClient(http, accountKeyPair.getPrivate(), new LinkedHashMap<>(
-                    Map.of("jwk", Jws.jwk((ECPublicKey) accountKeyPair.getPublic()))));
-
-            AcmeClient.Directory dir = client.directory(directoryUrl);
-            client.primeNonce(dir.newNonce());
-
-            String accountUrl = ensureAccount(client, dir);
-            client.useAccountUrl(accountUrl);
+            Connection connection = connect();
+            AcmeClient client = connection.client();
 
             String orderUrl;
             JsonNode order;
             {
-                AcmeClient.AcmeResponse resp = client.post(dir.newOrder(),
+                AcmeClient.AcmeResponse resp = client.post(connection.dir().newOrder(),
                         Map.of("identifiers", List.of(Map.of("type", "dns", "value", domain))));
                 orderUrl = resp.location();
                 order = resp.body();
@@ -109,12 +144,12 @@ public class AcmeService {
 
             String authzUrl = order.get("authorizations").get(0).asText();
             String finalizeUrl = order.get("finalize").asText();
-            String thumbprint = Jws.thumbprint((ECPublicKey) accountKeyPair.getPublic());
+            String thumbprint = connection.thumbprint();
 
             if ("dns-01".equals(dnsCfg.challengeType())) {
                 if ("manual".equals(dnsCfg.provider())) {
                     respondToManualDns01Challenge(client, authzUrl, orderUrl, finalizeUrl, thumbprint, domain);
-                    return; // pending — continueManualDnsChallenge() finishes this later
+                    return false; // pending — continueManualDnsChallenge() finishes this later
                 }
                 respondToDns01Challenge(client, authzUrl, thumbprint, domain, dnsCfg);
             } else {
@@ -122,6 +157,7 @@ public class AcmeService {
             }
 
             finalizeAndDownload(client, finalizeUrl, orderUrl, domain);
+            return true;
         } catch (AcmeException e) {
             store.persistFailure(e.getMessage());
             throw e;

@@ -635,7 +635,7 @@ export default defineComponent({
                  style="display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) 0">
             <input type="checkbox" :checked="restoreSelected.has(p.id)" @change="toggleRestorePeer(p.id)" />
             <span>{{ p.name }}</span>
-            <span class="mono muted" style="font-size: var(--text-xs)">{{ p.assignedIp }}</span>
+            <span class="mono muted" style="font-size: var(--text-xs)">{{ p.assignedIp || p.assignedIpv6 }}</span>
             <span class="muted" style="margin-left: auto; font-size: var(--text-xs)">
               {{ p.lastSeenAt ? t('users.restore_last_seen', { when: relativeTime(p.lastSeenAt) }) : t('users.restore_never_seen') }}
             </span>
@@ -694,9 +694,9 @@ export default defineComponent({
           <div v-else-if="!gwsConfigured" class="callout callout-warning">{{ t('users.gws_not_configured') }}</div>
           <div v-else-if="gwsUsers.length === 0" class="muted">{{ t('users.gws_empty') }}</div>
           <template v-else>
-            <div v-if="gwsResult" style="margin-bottom: var(--space-3); color: var(--status-ok); font-size: var(--text-sm)">
+            <div v-if="gwsResult" style="margin-bottom: var(--space-3); color: var(--success-fg); font-size: var(--text-sm)">
               {{ t('users.gws_result', { imported: gwsResult.imported, skipped: gwsResult.skipped }) }}
-              <span v-if="gwsResult.errors && gwsResult.errors.length" style="color: var(--status-warn)">
+              <span v-if="gwsResult.errors && gwsResult.errors.length" style="color: var(--warning-fg)">
                 {{ t('users.gws_result_errors', { n: gwsResult.errors.length }) }}
               </span>
             </div>

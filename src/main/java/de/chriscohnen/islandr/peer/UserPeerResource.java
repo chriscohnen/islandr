@@ -49,14 +49,9 @@ public class UserPeerResource {
         PeerDto.CreateResponse out = peers.createForUser(userId, body);
         // createForUser asks for the nftables apply itself — do not call
         // recomputeFromHook() here again.
-        audit.logCreate(a.principal(), "peer.create", "Peer:" + out.peer().name() + " (" + out.peer().id() + ")",
-                Map.of(
-                        "name", out.peer().name(),
-                        "userId", userId,
-                        "assignedIp", out.peer().assignedIp(),
-                        "type", out.peer().type(),
-                        "siteAllowedCidrs", out.peer().siteAllowedCidrs() == null ? "" : out.peer().siteAllowedCidrs(),
-                        "publicKey", out.peer().publicKey()));
+        Map<String, Object> detail = PeerResource.createdDetail(out.peer());
+        detail.put("userId", userId);
+        audit.logCreate(a.principal(), "peer.create", "Peer:" + out.peer().name() + " (" + out.peer().id() + ")", detail);
         return Response
                 .created(UriBuilder.fromResource(PeerResource.class)
                         .path("/{id}").build(out.peer().id()))

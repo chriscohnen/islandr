@@ -21,6 +21,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriBuilder;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -31,6 +32,7 @@ public class RoleResource {
 
     @Inject RoleService roles;
     @Inject AuditService audit;
+    @Inject DeletionAudit deletions;
     @Inject RulesetService rulesets;
 
     @GET
@@ -92,7 +94,9 @@ public class RoleResource {
     public Response delete(@Context ContainerRequestContext ctx, @PathParam("id") String id) {
         AuthContext a = Auth.requireAdmin(ctx);
         Role before = roles.get(id);
-        Map<String, Object> beforeMap = Map.of("name", before.name);
+        Map<String, Object> beforeMap = new LinkedHashMap<>();
+        beforeMap.put("name", before.name);
+        beforeMap.putAll(deletions.ofRole(id));
         roles.delete(id);
         audit.logDelete(a.principal(), "role.delete", "Role:" + before.name + " (" + id + ")", beforeMap);
         // Cascade kills grants + memberships; rules anchored on this role are gone.

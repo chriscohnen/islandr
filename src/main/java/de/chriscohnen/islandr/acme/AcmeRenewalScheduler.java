@@ -2,10 +2,8 @@ package de.chriscohnen.islandr.acme;
 
 import de.chriscohnen.islandr.webhook.WebhookDispatcher;
 import de.chriscohnen.islandr.webhook.WebhookEventType;
-import io.quarkus.runtime.StartupEvent;
 import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
-import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
 
@@ -13,10 +11,12 @@ import java.util.Map;
 
 /**
  * Renews the ACME-managed certificate before it expires (ADR-0019, closing
- * R-153 for this mode). Runs on a fixed schedule, and once at boot as a
- * backstop (R-166): if the hub was down across an entire scheduled interval,
- * the boot check still catches a certificate that's now due, instead of
- * waiting for the next scheduled tick.
+ * R-153 for this mode). Runs on a fixed schedule whose first check comes
+ * shortly after the start (R-166): if the hub was down across an entire
+ * interval, a certificate that is now due does not wait for the next one.
+ * Not during the start: the hub does not listen yet then, so the server
+ * could never fetch an HTTP-01 answer from it, and the lost attempt would
+ * count towards the server's limits.
  *
  * <p>{@link AcmeService#issueCertificate()} already records success/failure
  * on {@code Settings} itself (surfaced in the Settings UI) — this class only
@@ -33,11 +33,7 @@ public class AcmeRenewalScheduler {
 
     private static final String SYSTEM_ACTOR = "system:acme-renewal";
 
-    void onStart(@Observes StartupEvent ev) {
-        checkAndRenew();
-    }
-
-    @Scheduled(every = "{islandr.acme.renewal-check-interval}")
+    @Scheduled(every = "{islandr.acme.renewal-check-interval}", delayed = "30s")
     void scheduledCheck() {
         checkAndRenew();
     }
@@ -46,7 +42,7 @@ public class AcmeRenewalScheduler {
         try {
             if (!acme.renewalDue()) return;
             LOG.info("ACME: certificate due for issuance/renewal, starting");
-            acme.issueCertificate();
+            if (!acme.issueCertificate()) return; // waits for the admin's TXT record
             webhooks.publish(WebhookEventType.ACME_CERT_RENEWED, SYSTEM_ACTOR, "Certificate", Map.of());
         } catch (AcmeException e) {
             // Already recorded on Settings (acmeLastError) by AcmeService — the

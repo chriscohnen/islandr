@@ -46,6 +46,7 @@ public class EdgeExternalResource {
     @Inject AuditService audit;
     @Inject EdgeReadAudit readAudit;
     @Inject ActivityPoller activityPoller;
+    @Inject EdgePlans plans;
 
     /**
      * Preshared keys of every peer that may reach this edge (edge-psk-exposure) —
@@ -91,11 +92,10 @@ public class EdgeExternalResource {
     }
 
     /**
-     * The peers an edge is to serve (edge-plan-peers, ADR-I-0005): those attached
-     * to it ({@code peers.edge_hub_id}, ADR-I-0003), enabled, with public key and
-     * tunnel addresses. No preshared keys — {@code hasPresharedKey} only; the keys
-     * stay behind {@code psks:read}. The serial rises exactly when this list
-     * changes, so an edge can tell "nothing new" from "apply again".
+     * What an edge is to serve (BR-046, ADR-I-0005, ADR-I-0008): the enabled peers attached to it
+     * and who of them reaches what there. No preshared keys — {@code hasPresharedKey} only; the
+     * keys stay behind {@code psks:read}. The serial rises exactly when the content changes, so
+     * an edge can tell "nothing new" from "apply again".
      */
     @GET
     @Path("/{id}/plan")
@@ -105,43 +105,18 @@ public class EdgeExternalResource {
         EdgeHub edge = EdgeHub.findById(id);
         if (edge == null) throw new NotFoundException("edge hub not found: " + id);
 
-        List<EdgeHubDto.PlanPeer> peers = Peer.<Peer>list("edgeHubId = ?1 and enabled = true", id).stream()
-                .sorted(java.util.Comparator.comparing(p -> p.id))
-                .map(p -> {
-                    List<String> ips = new ArrayList<>();
-                    if (p.assignedIp != null && !p.assignedIp.isBlank()) ips.add(p.assignedIp + "/32");
-                    if (p.assignedIpv6 != null && !p.assignedIpv6.isBlank()) ips.add(p.assignedIpv6 + "/128");
-                    return new EdgeHubDto.PlanPeer(p.id, p.name, p.publicKey, ips,
-                            p.presharedKey != null && !p.presharedKey.isBlank());
-                })
-                .toList();
-
-        String hash = contentHash(peers);
+        EdgeHubDto.PlanResponse plan = plans.of(edge);
+        String hash = plans.hash(plan);
         if (!hash.equals(edge.planHash)) {
             edge.planHash = hash;
             edge.planSerial++;
             // Only a plan that changed is written to the audit log; the edge fetches it every few
             // seconds and an entry per fetch would bury everything else.
             audit.logEvent(a.principal(), "edge.plan_updated", "EdgeHub:" + edge.name + " (" + id + ")",
-                    Map.of("serial", edge.planSerial, "peerCount", peers.size()));
+                    Map.of("serial", edge.planSerial, "peerCount", plan.peers().size(),
+                            "flowCount", plan.flows().size()));
         }
-        return new EdgeHubDto.PlanResponse(1, edge.planSerial, Instant.now(),
-                new EdgeHubDto.PlanEdge(edge.id, edge.name), peers);
-    }
-
-    private static String contentHash(List<EdgeHubDto.PlanPeer> peers) {
-        StringBuilder sb = new StringBuilder();
-        for (EdgeHubDto.PlanPeer p : peers) {
-            sb.append(p.id()).append('|').append(p.name()).append('|').append(p.publicKey()).append('|')
-                    .append(String.join(",", p.allowedIps())).append('|').append(p.hasPresharedKey()).append('\n');
-        }
-        try {
-            byte[] d = java.security.MessageDigest.getInstance("SHA-256")
-                    .digest(sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            return java.util.HexFormat.of().formatHex(d);
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        return plan.issued(edge.planSerial, Instant.now());
     }
 
     /**

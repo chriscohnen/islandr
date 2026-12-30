@@ -325,14 +325,16 @@ public class MyPeerResource {
         if (me == null || !me.accessAllowedAt(java.time.Instant.now())) {
             throw new ForbiddenException("your access has expired — ask an administrator to extend it");
         }
-        // IP is server-chosen for self-service; user never picks a CIDR slot.
+        // The address is server-chosen for self-service; the user never picks a CIDR slot. One is
+        // enough: IPv4 where the hub has it, IPv6 on a hub without.
         // Type is forced to "client" — site peers are an admin operation.
         Integer autoMtu = PeerService.needsCompatMtu(body.deviceType(), false)
                 ? PeerService.MOBILE_DEFAULT_MTU : null;
+        boolean ipv4 = settings.get().hubIp4() != null;
         PeerDto.CreateRequest req = new PeerDto.CreateRequest(
                 body.name(),
-                peers.suggestNextIp(),
-                null,   // assignedIpv6 — server does not assign IPv6 for self-service
+                ipv4 ? peers.suggestNextIp() : null,
+                ipv4 ? null : peers.suggestNextIpv6(),
                 body.publicKey(),
                 null,
                 "client",
@@ -344,14 +346,12 @@ public class MyPeerResource {
                 validateSelfServiceEdge(userId, body.edgeHubId()));
         PeerDto.CreateResponse out = peers.createForUser(userId, req);
         // createForUser asks for the nftables apply itself.
-        audit.logCreate(a.principal(), "peer.create", "Peer:" + out.peer().name() + " (" + out.peer().id() + ")",
-                Map.of(
-                        "name", out.peer().name(),
-                        "userId", userId,
-                        "assignedIp", out.peer().assignedIp(),
-                        "type", "client",
-                        "publicKey", out.peer().publicKey(),
-                        "selfService", true));
+        Map<String, Object> detail = PeerAudit.detail(out.peer());
+        detail.put("userId", userId);
+        detail.put("type", "client");
+        detail.put("publicKey", out.peer().publicKey());
+        detail.put("selfService", true);
+        audit.logCreate(a.principal(), "peer.create", "Peer:" + out.peer().name() + " (" + out.peer().id() + ")", detail);
         return Response.status(Response.Status.CREATED).entity(out).build();
     }
 

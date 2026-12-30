@@ -1,6 +1,5 @@
 package de.chriscohnen.islandr.peer;
 
-import de.chriscohnen.islandr.settings.SettingsService;
 import de.chriscohnen.islandr.wg.WgAdapter;
 import de.chriscohnen.islandr.webhook.WebhookDispatcher;
 import io.quarkus.narayana.jta.QuarkusTransaction;
@@ -52,7 +51,7 @@ public class ActivityPoller {
     @Inject TrafficWindowStats trafficWindow;
     @Inject WgAdapter wg;
     @Inject PeerService peerService;
-    @Inject SettingsService settingsSvc;
+    @Inject de.chriscohnen.islandr.firewall.WritePause pause;
     @Inject WebhookDispatcher webhooks;
     @Inject de.chriscohnen.islandr.audit.AuditService audit;
 
@@ -236,12 +235,14 @@ public class ActivityPoller {
     /**
      * Push back the enabled peers the interface is missing. Dry-run is checked
      * here rather than left to the adapter so the log says what happened instead
-     * of reporting peers as re-applied when nothing reached the kernel.
+     * of reporting peers as re-applied when nothing reached the kernel. Behind the
+     * host proxy nothing is ever paused (BR-054), and this is the only place that
+     * brings the peers back there after the interface was reloaded.
      */
     private void reconcileDrift(java.util.Set<String> livePublicKeys) {
         // null means the interface did not answer — nothing to converge against.
         // The interface answering with no peers, by contrast, is real drift.
-        if (livePublicKeys == null || !driftRepushEnabled || settingsSvc.get().firewallDryRun) {
+        if (livePublicKeys == null || !driftRepushEnabled || pause.active()) {
             return;
         }
         try {

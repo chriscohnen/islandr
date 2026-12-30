@@ -50,8 +50,8 @@ public class OidcProvider extends PanacheEntityBase {
     @Column(name = "allowed_domains", columnDefinition = "TEXT")
     public String allowedDomains;
 
-    /** Microsoft only: switch off users whose Entra account is blocked or deleted. Off by
-     *  default — it needs the Graph permission {@code User.Read.All} and calls out on a timer. */
+    /** Switch off users whose account at the provider is blocked ({@link AccountSync}). Off by
+     *  default: it needs a permission sign-in does not, and calls out on a timer. */
     @Column(name = "sync_account_status", nullable = false, columnDefinition = "INTEGER")
     public boolean syncAccountStatus;
 
@@ -70,6 +70,10 @@ public class OidcProvider extends PanacheEntityBase {
 
     @Column(name = "last_sync_disabled", nullable = false)
     public int lastSyncDisabled;
+
+    /** Linked users the provider had no account for, so nothing is known about them. */
+    @Column(name = "last_sync_not_found", nullable = false)
+    public int lastSyncNotFound;
 
     /** Microsoft only: how the hub proves itself to Entra ID, {@code secret} or {@code certificate}. */
     @Column(name = "auth_method", nullable = false, length = 16)

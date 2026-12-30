@@ -31,11 +31,13 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * Generates the {@code inet islandr} nftables ruleset from the current DB state.
+ * Generates the {@code inet islandr} nftables ruleset from the current DB state: first the
+ * ordered {@link Flow}s the grants amount to, then the rules that enforce them.
  * Pure read-only — no entity is touched, no transaction is opened for write.
  * The caller (RulesetService) is responsible for handing the output to the adapter.
  *
@@ -87,7 +89,25 @@ public class RuleBuilder {
 
     @jakarta.inject.Inject WgMtu wgMtu;
 
-    public Snapshot build() {
+    /**
+     * What the grants amount to for the traffic through this hub, in the order the ruleset checks
+     * them: the first flow that matches decides, and what no flow names is denied.
+     */
+    List<Flow> flows() {
+        return flows(null);
+    }
+
+    /**
+     * The same for the traffic through one edge hub (BR-046): from the devices that dial in there,
+     * and the networks whose gateway does, to what that edge serves. Everything else never passes
+     * it. Sharing an own device is left out, it works on the central hub only.
+     */
+    public List<Flow> flowsAtEdge(String edgeHubId) {
+        return flows(Objects.requireNonNull(edgeHubId));
+    }
+
+    /** @param edgeHubId null for the central hub */
+    private List<Flow> flows(String edgeHubId) {
         // No early return on an empty peer list: direct site grants have no
         // Peer at all and must still render, so the per-peer loop below is
         // simply a no-op when peers is empty rather than short-circuiting
@@ -96,7 +116,9 @@ public class RuleBuilder {
         // Traffic from a peer at an edge never passes here, so a rule about it
         // could not be enforced — and an unenforceable rule that reads like
         // enforcement is worse than no rule at all.
-        List<Peer> peers = Peer.<Peer>list(Peer.ON_THIS_HUB, true);
+        List<Peer> peers = edgeHubId == null
+                ? Peer.<Peer>list(Peer.ON_THIS_HUB, true)
+                : Peer.<Peer>list("enabled = true and edgeHubId = ?1", edgeHubId);
 
         Map<String, String> userName = new HashMap<>();
         for (User u : User.<User>list("id in ?1",
@@ -124,12 +146,20 @@ public class RuleBuilder {
             grantsByRole.computeIfAbsent(g.roleId, k -> new ArrayList<>()).add(g);
         }
 
+        List<Site> allSites = Site.listAll();
+        // What this hub leads to. The central one gets every target, as it always did.
+        Set<String> servedSiteIds = allSites.stream()
+                .filter(site -> edgeHubId == null || edgeHubId.equals(site.edgeHubId))
+                .map(site -> site.id).collect(Collectors.toSet());
+
         Map<String, Resource> resourceById = new HashMap<>();
         for (Resource r : Resource.<Resource>listAll()) {
+            if (!servedSiteIds.contains(r.siteId)) continue;
             // Anything that is not an IP literal would be written into the ruleset as it stands.
             // The API refuses it; a restored file or a hand-edited database did not.
             if (!IpLiteral.isIp(r.ip)) {
-                LOG.warnf("firewall: resource '%s' has an address that is not an IP literal; no rules are written for it", escape(r.name));
+                // An edge asks every few seconds; the central build already says it once per change.
+                if (edgeHubId == null) LOG.warnf("firewall: resource '%s' has an address that is not an IP literal; no rules are written for it", escape(r.name));
                 continue;
             }
             resourceById.put(r.id, r);
@@ -205,7 +235,7 @@ public class RuleBuilder {
 
         Set<String> externalSiteIds = Site.<Site>list("kind", Site.KIND_EXTERNAL).stream()
                 .map(site -> site.id).collect(Collectors.toSet());
-        Map<String, String> rulesByKey = new LinkedHashMap<>();
+        Map<String, Flow> flowsByKey = new LinkedHashMap<>();
         // ruleset-port-sets: grants collect their ports here, one entry per (peer IP, resource, transport)
         Map<String, PortAccept> portAccepts = new LinkedHashMap<>();
         // (peerIp, resource.ip) pairs with at least one grant — for implicit ICMP
@@ -233,7 +263,7 @@ public class RuleBuilder {
                     emitRulesForGrant(peer.name, userName.getOrDefault(peer.userId, "?"), peerIps,
                             g.resourceId, g.allPorts, grantedPortIds,
                             escape(role.name), resourceById, portsByResource, portAccepts, icmpPairs,
-                            gatedPortIds, liveReservationKeys, peer.userId, externalSiteIds, rulesByKey, peer.name);
+                            gatedPortIds, liveReservationKeys, peer.userId, externalSiteIds, flowsByKey, peer.name);
                 }
             }
 
@@ -246,7 +276,7 @@ public class RuleBuilder {
                 emitRulesForGrant(peer.name, userName.getOrDefault(peer.userId, "?"), peerIps,
                         g.resourceId, g.allPorts, grantedPortIds,
                         "(direct)", resourceById, portsByResource, portAccepts, icmpPairs,
-                        gatedPortIds, liveReservationKeys, peer.userId, externalSiteIds, rulesByKey, peer.name);
+                        gatedPortIds, liveReservationKeys, peer.userId, externalSiteIds, flowsByKey, peer.name);
             }
         }
 
@@ -269,9 +299,13 @@ public class RuleBuilder {
                 portsBySiteGrant.computeIfAbsent((String) row[0], k -> new HashSet<>())
                         .add((String) row[1]);
             }
-            for (Site site : Site.<Site>listAll()) {
+            Map<String, String> edgeOfGateway = Peer.<Peer>list("edgeHubId is not null").stream()
+                    .collect(Collectors.toMap(p -> p.id, p -> p.edgeHubId));
+            for (Site site : allSites) {
                 List<SiteResourceGrant> siteGrants = grantsBySite.getOrDefault(site.id, List.of());
                 if (siteGrants.isEmpty()) continue;
+                // Its traffic enters at the hub its gateway dials, and at no other (BR-045).
+                if (!Objects.equals(edgeHubId, edgeOfGateway.get(site.gatewayPeerId))) continue;
                 List<String> siteCidrs = cidrsOf(site);
                 for (SiteResourceGrant g : siteGrants) {
                     Set<String> grantedPortIds = g.allPorts ? Set.of() : portsBySiteGrant.getOrDefault(g.id, Set.of());
@@ -280,12 +314,12 @@ public class RuleBuilder {
                     // routing a whole subnet in would defeat the capacity limit.
                     emitRulesForGrant(site.name, "(site)", siteCidrs, g.resourceId, g.allPorts, grantedPortIds,
                             "(site-direct)", resourceById, portsByResource, portAccepts, icmpPairs,
-                            gatedPortIds, liveReservationKeys, null, externalSiteIds, rulesByKey, site.name);
+                            gatedPortIds, liveReservationKeys, null, externalSiteIds, flowsByKey, site.name);
                 }
             }
         }
 
-        flushPortAccepts(portAccepts, rulesByKey);
+        collectPortAccepts(portAccepts, flowsByKey);
 
         // Whole-network role grants (issue #78, ADR-0029): a role reaches every
         // host in a site's CIDR, not one resource — bypasses emitRulesForGrant
@@ -299,7 +333,8 @@ public class RuleBuilder {
             networkGrantsBySite.computeIfAbsent(g.siteId, k -> new ArrayList<>()).add(g);
         }
         if (!networkGrantsBySite.isEmpty()) {
-            for (Site site : Site.<Site>listAll()) {
+            for (Site site : allSites) {
+                if (!servedSiteIds.contains(site.id)) continue;
                 List<RoleNetworkGrant> siteNetGrants = networkGrantsBySite.getOrDefault(site.id, List.of());
                 if (siteNetGrants.isEmpty()) continue;
                 Set<String> grantedRoleIds = siteNetGrants.stream().map(g -> g.roleId).collect(Collectors.toSet());
@@ -323,7 +358,7 @@ public class RuleBuilder {
                     // live reservation. nftables has no "more specific rule
                     // wins" semantics — the first matching rule in the chain
                     // decides — so a narrow drop for each such port must be
-                    // inserted into rulesByKey *before* the accept-all rule
+                    // inserted into flowsByKey *before* the accept-all rule
                     // emitted further down in this same peer's iteration.
                     for (Resource res : resourceById.values()) {
                         if (!site.id.equals(res.siteId)) continue;
@@ -332,30 +367,20 @@ public class RuleBuilder {
                                     && !reservationBlocksPort(gatedPortIds, liveReservationKeys, peer.userId, rp.id)) continue;
                             for (String peerIp : peerIpsOf(peer)) {
                                 if (isV6(peerIp) != isV6(res.ip)) continue;
-                                String family = isV6(peerIp) ? "ip6" : "ip";
-                                for (String[] td : expandTransport(rp)) {
-                                    String effectiveTransport = td[0];
-                                    String dportClause = td[1];
+                                for (Flow.Protocol protocol : protocolsOf(rp)) {
                                     String dropKey = peerIp + "|networkdrop|" + res.ip + "|"
-                                            + effectiveTransport + "|" + rp.port + "|"
+                                            + protocol + "|" + rp.port + "|"
                                             + (rp.portEnd == null ? "" : rp.portEnd);
-                                    if (rulesByKey.containsKey(dropKey)) continue;
+                                    if (flowsByKey.containsKey(dropKey)) continue;
                                     // Reason first: this is the one comment that
                                     // has to explain why a drop sits next to an
                                     // accept, and leading with it keeps that
                                     // readable even when a long name is trimmed.
-                                    String dropComment = fitComment("islandr:reservation-required role=network peer="
-                                            + escape(peer.name)
-                                            + " user=" + escape(userName.getOrDefault(peer.userId, "?"))
-                                            + " resource=" + escape(res.name));
-                                    String dropRule = dportClause.isEmpty()
-                                            ? String.format(
-                                                    "    iifname \"%s\" %s saddr %s %s daddr %s meta l4proto %s drop comment \"%s\"",
-                                                    wgInterface, family, peerIp, family, res.ip, effectiveTransport, dropComment)
-                                            : String.format(
-                                                    "    iifname \"%s\" %s saddr %s %s daddr %s %s %s drop comment \"%s\"",
-                                                    wgInterface, family, peerIp, family, res.ip, effectiveTransport, dportClause, dropComment);
-                                    rulesByKey.put(dropKey, dropRule);
+                                    flowsByKey.put(dropKey, new Flow(Flow.Action.DENY, peerIp, res.ip, protocol, portsOf(rp),
+                                            "islandr:reservation-required role=network peer="
+                                                    + escape(peer.name)
+                                                    + " user=" + escape(userName.getOrDefault(peer.userId, "?"))
+                                                    + " resource=" + escape(res.name), null));
                                 }
                             }
                         }
@@ -365,7 +390,6 @@ public class RuleBuilder {
                     // (non-dual-stack) behavior SiteResourceGrant's own block
                     // already has via emitRulesForGrant's isV6 skip.
                     for (String peerIp : peerIpsOf(peer)) {
-                        String family = isV6(peerIp) ? "ip6" : "ip";
                         // site-multi-cidr: one rule per address range of the site. A single-range
                         // site keeps its old key, so its ruleset is byte-for-byte what it was.
                         List<String> ranges = cidrsOf(site);
@@ -373,13 +397,11 @@ public class RuleBuilder {
                             String range = ranges.get(ri);
                             if (isV6(peerIp) != isV6(range)) continue;
                             String key = peerIp + "|network|" + site.id + (ri == 0 ? "" : "|" + ri);
-                            if (rulesByKey.containsKey(key)) continue;
-                            String rule = String.format(
-                                    "    iifname \"%s\" %s saddr %s %s daddr %s accept comment \"%s\"",
-                                    wgInterface, family, peerIp, family, range,
-                                    fitComment("islandr:role=network peer=" + escape(peer.name) + " user="
-                                            + escape(userName.getOrDefault(peer.userId, "?")) + " network=" + escape(site.name)));
-                            rulesByKey.put(key, externalSiteIds.contains(site.id) ? withEgressLog(rule, peer.name) : rule);
+                            if (flowsByKey.containsKey(key)) continue;
+                            flowsByKey.put(key, new Flow(Flow.Action.ALLOW, peerIp, range, Flow.Protocol.ANY, List.of(),
+                                    "islandr:role=network peer=" + escape(peer.name) + " user="
+                                            + escape(userName.getOrDefault(peer.userId, "?")) + " network=" + escape(site.name),
+                                    externalSiteIds.contains(site.id) ? peer.name : null));
                         }
                     }
                 }
@@ -399,24 +421,20 @@ public class RuleBuilder {
         Map<String, Peer> peerById = new HashMap<>();
         for (Peer p : peers) peerById.put(p.id, p);
 
-        Instant selfShareNow = Instant.now();
-        for (PeerSelfShare share : PeerSelfShare.<PeerSelfShare>listAll()) {
-            if (!share.isLiveAt(selfShareNow)) continue;
+        List<PeerSelfShare> selfShares = edgeHubId == null ? PeerSelfShare.live(Instant.now()) : List.of();
+        for (PeerSelfShare share : selfShares) {
             Peer ownerPeer = peerById.get(share.ownerPeerId);
             if (ownerPeer == null) continue; // disabled or deleted since the share was created
             for (Peer targetPeer : peersByUser.getOrDefault(share.targetUserId, List.of())) {
                 for (String targetIp : peerIpsOf(targetPeer)) {
                     for (String ownerIp : peerIpsOf(ownerPeer)) {
                         if (isV6(targetIp) != isV6(ownerIp)) continue;
-                        String family = isV6(targetIp) ? "ip6" : "ip";
                         String key = targetIp + "|selfshare|" + ownerIp + "|tcp|" + share.port;
-                        if (rulesByKey.containsKey(key)) continue;
-                        String comment = fitComment("islandr:self-share peer=" + escape(targetPeer.name)
-                                + " owner=" + escape(ownerPeer.name) + " port=" + share.port);
-                        String rule = String.format(
-                                "    iifname \"%s\" %s saddr %s %s daddr %s tcp dport %d accept comment \"%s\"",
-                                wgInterface, family, targetIp, family, ownerIp, share.port, comment);
-                        rulesByKey.put(key, rule);
+                        if (flowsByKey.containsKey(key)) continue;
+                        flowsByKey.put(key, new Flow(Flow.Action.ALLOW, targetIp, ownerIp, Flow.Protocol.TCP,
+                                List.of(new Flow.PortRange(share.port, null)),
+                                "islandr:self-share peer=" + escape(targetPeer.name)
+                                        + " owner=" + escape(ownerPeer.name) + " port=" + share.port, null));
                     }
                 }
             }
@@ -427,17 +445,19 @@ public class RuleBuilder {
             String[] parts = pair.split("\\|", 4);
             String peerIp = parts[0], resIp = parts[1], peerName = parts[2], resName = parts[3];
             String icmpKey = peerIp + "|" + resIp + "|icmp";
-            if (rulesByKey.containsKey(icmpKey)) continue;
-            String family   = isV6(peerIp) ? "ip6" : "ip";
-            String icmpType = isV6(peerIp) ? "icmpv6 type echo-request" : "icmp type echo-request";
-            String rule = String.format(
-                    "    iifname \"%s\" %s saddr %s %s daddr %s %s accept comment \"%s\"",
-                    wgInterface, family, peerIp, family, resIp, icmpType,
-                    fitComment("islandr:peer=" + peerName + " resource=" + resName + " ping"));
-            rulesByKey.put(icmpKey, rule);
+            if (flowsByKey.containsKey(icmpKey)) continue;
+            flowsByKey.put(icmpKey, new Flow(Flow.Action.ALLOW, peerIp, resIp, Flow.Protocol.ICMP, List.of(),
+                    "islandr:peer=" + peerName + " resource=" + resName + " ping", null));
         }
 
-        StringBuilder sb = new StringBuilder(BANNER.length() + 256 + 96 * rulesByKey.size());
+        return List.copyOf(flowsByKey.values());
+    }
+
+    public Snapshot build() {
+        List<Flow> flows = flows();
+        List<String> rules = flows.stream().map(f -> NftFlowText.of(f, wgInterface)).toList();
+
+        StringBuilder sb = new StringBuilder(BANNER.length() + 256 + 96 * rules.size());
         sb.append(BANNER).append('\n');
         sb.append("add table inet islandr\n");
         sb.append("flush table inet islandr\n");
@@ -449,12 +469,12 @@ public class RuleBuilder {
         sb.append(String.format(
                 "    iifname != \"%s\" oifname != \"%s\" accept comment \"islandr:not-wg-traffic, leave to host\"\n",
                 wgInterface, wgInterface));
-        String mark = markFor(new ArrayList<>(rulesByKey.values()).hashCode());
+        String mark = markFor(rules.hashCode());
         sb.append(establishedRules(mark));
         sb.append("    ct state invalid drop comment \"islandr:conntrack invalid\"\n");
-        if (!rulesByKey.isEmpty()) {
+        if (!rules.isEmpty()) {
             sb.append('\n');
-            for (String rule : rulesByKey.values()) {
+            for (String rule : rules) {
                 sb.append(markAccept(rule, mark)).append('\n');
             }
         }
@@ -469,7 +489,7 @@ public class RuleBuilder {
         }
         sb.append("}\n");
 
-        return new Snapshot(sb.toString(), rulesByKey.size());
+        return new Snapshot(sb.toString(), flows.size());
     }
 
     /**
@@ -514,16 +534,6 @@ public class RuleBuilder {
     }
 
     /**
-     * Renders one grant (role-derived, direct-user ADR-0024, or direct-site)
-     * into allow rules for one subject — the single place a (subject IPs,
-     * resource, ports) triple becomes rule text, called once per role-grant,
-     * once per direct user-grant, and once per direct site-grant so all
-     * three sources stay byte-for-byte consistent. {@code subjectIps} is
-     * either a peer's assigned IP(s) or, for a site grant, the site's single
-     * CIDR — nftables {@code saddr} accepts a network the same as a host IP,
-     * so no template change is needed either way.
-     */
-    /**
      * True when a port must not be rendered because it is capacity-limited
      * (issue #72) and this subject holds no live reservation on it.
      *
@@ -539,6 +549,14 @@ public class RuleBuilder {
         return !liveKeys.contains(userId + "|" + portId);
     }
 
+    /**
+     * Turns one grant (role-derived, direct-user ADR-0024, or direct-site)
+     * into flows for one subject — the single place that decides what a
+     * (subject IPs, resource, ports) triple opens, called once per role-grant,
+     * once per direct user-grant, and once per direct site-grant so all
+     * three sources stay consistent. {@code subjectIps} is either a peer's
+     * assigned IP(s) or, for a site grant, the site's address ranges.
+     */
     private void emitRulesForGrant(
             String subjectLabel, String subjectUserLabel, List<String> subjectIps,
             String resourceId, boolean allPorts,
@@ -546,7 +564,7 @@ public class RuleBuilder {
             Map<String, Resource> resourceById, Map<String, List<ResourcePort>> portsByResource,
             Map<String, PortAccept> portAccepts, Set<String> icmpPairs,
             Set<String> gatedPortIds, Set<String> liveReservationKeys, String subjectUserId,
-            Set<String> externalSiteIds, Map<String, String> rulesByKey, String subjectName) {
+            Set<String> externalSiteIds, Map<String, Flow> flowsByKey, String subjectName) {
         Resource res = resourceById.get(resourceId);
         if (res == null) return;
         List<ResourcePort> resPorts = portsByResource.getOrDefault(res.id, List.of());
@@ -579,21 +597,20 @@ public class RuleBuilder {
 
         for (String peerIp : subjectIps) {
             if (isV6(peerIp) != isV6(res.ip)) continue;
-            emitOverlapDrops(peerIp, res, protectedRows, wideRows, rulesByKey, subjectName);
+            emitOverlapDrops(peerIp, res, protectedRows, wideRows, flowsByKey, subjectName);
 
-            String family   = isV6(peerIp) ? "ip6" : "ip";
             String peerName = escape(subjectLabel);
             String uName    = escape(subjectUserLabel);
 
             for (ResourcePort rp : grantedPorts) {
                 if ("web-only".equals(rp.rdpAccessMode)) continue;
-                for (String[] td : expandTransport(rp)) {
-                    String effectiveTransport = td[0];
+                for (Flow.Protocol protocol : protocolsOf(rp)) {
                     PortAccept pa = portAccepts.computeIfAbsent(
-                            peerIp + "|" + res.ip + "|" + effectiveTransport,
-                            k -> new PortAccept(family, peerIp, res.ip, effectiveTransport,
-                                    roleLabel, peerName, uName, escape(res.name),
-                                    externalSiteIds.contains(res.siteId), subjectLabel));
+                            peerIp + "|" + res.ip + "|" + protocol,
+                            k -> new PortAccept(peerIp, res.ip, protocol,
+                                    "islandr:role=" + roleLabel + " peer=" + peerName
+                                            + " user=" + uName + " resource=" + escape(res.name),
+                                    externalSiteIds.contains(res.siteId) ? subjectLabel : null));
                     pa.add(rp);
                 }
                 icmpPairs.add(peerIp + "|" + res.ip + "|" + peerName + "|" + escape(res.name));
@@ -604,9 +621,7 @@ public class RuleBuilder {
     /** True when {@code wide} ("all ports" or a range) also matches a port of {@code narrow} on a shared transport. */
     private static boolean covers(ResourcePort wide, ResourcePort narrow) {
         if (wide.id != null && wide.id.equals(narrow.id)) return false;
-        boolean sharedTransport = expandTransport(wide).stream().anyMatch(w ->
-                expandTransport(narrow).stream().anyMatch(n -> n[0].equals(w[0])));
-        if (!sharedTransport) return false;
+        if (protocolsOf(wide).stream().noneMatch(protocolsOf(narrow)::contains)) return false;
         if (wide.port == 0) return true;
         long nStart = narrow.port == 0 ? 1 : narrow.port;
         long nEnd = narrow.port == 0 ? 65535 : (narrow.portEnd == null ? narrow.port : narrow.portEnd);
@@ -615,20 +630,17 @@ public class RuleBuilder {
     }
 
     private void emitOverlapDrops(String peerIp, Resource res, List<ResourcePort> protectedRows,
-                                  List<ResourcePort> wideRows, Map<String, String> rulesByKey, String subjectName) {
-        String family = isV6(peerIp) ? "ip6" : "ip";
+                                  List<ResourcePort> wideRows, Map<String, Flow> flowsByKey, String subjectName) {
         for (ResourcePort pr : protectedRows) {
             if (pr.port == 0 || wideRows.stream().noneMatch(w -> covers(w, pr))) continue;
-            for (String[] td : expandTransport(pr)) {
-                String dropKey = peerIp + "|overlapdrop|" + res.ip + "|" + td[0] + "|" + pr.port + "|"
+            for (Flow.Protocol protocol : protocolsOf(pr)) {
+                String dropKey = peerIp + "|overlapdrop|" + res.ip + "|" + protocol + "|" + pr.port + "|"
                         + (pr.portEnd == null ? "" : pr.portEnd);
-                if (rulesByKey.containsKey(dropKey)) continue;
+                if (flowsByKey.containsKey(dropKey)) continue;
                 String reason = "web-only".equals(pr.rdpAccessMode) ? "web-only" : "reservation";
-                String comment = fitComment("islandr:protected-port reason=" + reason + " peer=" + escape(subjectName)
-                        + " resource=" + escape(res.name));
-                rulesByKey.put(dropKey, String.format(
-                        "    iifname \"%s\" %s saddr %s %s daddr %s %s %s drop comment \"%s\"",
-                        wgInterface, family, peerIp, family, res.ip, td[0], td[1], comment));
+                flowsByKey.put(dropKey, new Flow(Flow.Action.DENY, peerIp, res.ip, protocol, portsOf(pr),
+                        "islandr:protected-port reason=" + reason + " peer=" + escape(subjectName)
+                                + " resource=" + escape(res.name), null));
             }
         }
     }
@@ -636,7 +648,7 @@ public class RuleBuilder {
     /**
      * ruleset-port-sets: everything one peer address may reach on one resource
      * over one transport, gathered from every grant that says so (roles, direct,
-     * site) and later written as a single rule — {@code tcp dport { 22, 80,
+     * site) and later turned into a single flow — {@code tcp dport { 22, 80,
      * 8000-8010 }} — instead of one rule per port. The meaning does not change:
      * the same ports open, the carve-outs (web-only, a reservation that blocks a
      * port) simply never get in, and an "all ports" entry stays a rule of its own
@@ -644,16 +656,15 @@ public class RuleBuilder {
      * to the same resource cannot take each other's ports away.
      */
     private static final class PortAccept {
-        final String family, peerIp, resIp, transport, roleLabel, peerName, userName, resName, subject;
-        final boolean external;
-        final java.util.TreeMap<Long, String> ports = new java.util.TreeMap<>();
+        final String peerIp, resIp, comment, egressLabel;
+        final Flow.Protocol protocol;
+        final java.util.TreeMap<Long, Flow.PortRange> ports = new java.util.TreeMap<>();
         boolean all;
 
-        PortAccept(String family, String peerIp, String resIp, String transport, String roleLabel,
-                   String peerName, String userName, String resName, boolean external, String subject) {
-            this.family = family; this.peerIp = peerIp; this.resIp = resIp; this.transport = transport;
-            this.roleLabel = roleLabel; this.peerName = peerName; this.userName = userName;
-            this.resName = resName; this.external = external; this.subject = subject;
+        /** The comment names who and what, not which port: one flow covers several. */
+        PortAccept(String peerIp, String resIp, Flow.Protocol protocol, String comment, String egressLabel) {
+            this.peerIp = peerIp; this.resIp = resIp; this.protocol = protocol;
+            this.comment = comment; this.egressLabel = egressLabel;
         }
 
         void add(ResourcePort rp) {
@@ -662,34 +673,20 @@ public class RuleBuilder {
                 return;
             }
             long end = rp.portEnd == null ? rp.port : rp.portEnd;
-            ports.put((long) rp.port * 100_000L + end, rp.portEnd == null ? String.valueOf(rp.port) : rp.port + "-" + rp.portEnd);
+            ports.put((long) rp.port * 100_000L + end, new Flow.PortRange(rp.port, rp.portEnd));
+        }
+
+        Flow allowing(List<Flow.PortRange> which) {
+            return new Flow(Flow.Action.ALLOW, peerIp, resIp, protocol, which, comment, egressLabel);
         }
     }
 
-    /** Writes the collected grants as rules, in the order they were first seen. */
-    private void flushPortAccepts(Map<String, PortAccept> portAccepts, Map<String, String> rulesByKey) {
-        for (Map.Entry<String, PortAccept> e : portAccepts.entrySet()) {
-            PortAccept pa = e.getValue();
-            // No port label any more: one rule covers several ports, so the comment
-            // names who and what, and the dport clause names which.
-            String comment = fitComment("islandr:role=" + pa.roleLabel + " peer=" + pa.peerName
-                    + " user=" + pa.userName + " resource=" + pa.resName);
-            String head = String.format("    iifname \"%s\" %s saddr %s %s daddr %s",
-                    wgInterface, pa.family, pa.peerIp, pa.family, pa.resIp);
-            if (pa.all) {
-                // Not "tcp accept": nft reads a bare "tcp" as the start of a header match
-                // and rejects the whole ruleset. "meta l4proto" is the protocol test.
-                String rule = head + " meta l4proto " + pa.transport + " accept comment \"" + comment + "\"";
-                rulesByKey.put(e.getKey() + "|all", pa.external ? withEgressLog(rule, pa.subject) : rule);
-            }
-            if (!pa.ports.isEmpty()) {
-                String clause = pa.ports.size() == 1
-                        ? "dport " + pa.ports.values().iterator().next()
-                        : "dport { " + String.join(", ", pa.ports.values()) + " }";
-                String rule = head + " " + pa.transport + " " + clause + " accept comment \"" + comment + "\"";
-                rulesByKey.put(e.getKey() + "|ports", pa.external ? withEgressLog(rule, pa.subject) : rule);
-            }
-        }
+    /** Turns the collected grants into flows, in the order they were first seen. */
+    private static void collectPortAccepts(Map<String, PortAccept> portAccepts, Map<String, Flow> flowsByKey) {
+        portAccepts.forEach((key, pa) -> {
+            if (pa.all) flowsByKey.put(key + "|all", pa.allowing(List.of()));
+            if (!pa.ports.isEmpty()) flowsByKey.put(key + "|ports", pa.allowing(List.copyOf(pa.ports.values())));
+        });
     }
 
     /**
@@ -776,21 +773,16 @@ public class RuleBuilder {
         return ip != null && ip.contains(":");
     }
 
-    private static List<String[]> expandTransport(ResourcePort rp) {
-        String dport;
-        if (rp.port == 0) {
-            dport = "";
-        } else if (rp.portEnd != null) {
-            dport = "dport " + rp.port + "-" + rp.portEnd;
-        } else {
-            dport = "dport " + rp.port;
-        }
-        if ("both".equals(rp.transport)) {
-            return java.util.Arrays.asList(new String[]{"tcp", dport}, new String[]{"udp", dport});
-        }
-        // The keyword goes into the rule as written; nothing but the two protocols may.
-        if (!"tcp".equals(rp.transport) && !"udp".equals(rp.transport)) return java.util.List.of();
-        return java.util.Collections.singletonList(new String[]{rp.transport, dport});
+    /** The protocols a port row opens; none for a transport that is neither of the two keywords. */
+    private static List<Flow.Protocol> protocolsOf(ResourcePort rp) {
+        if ("both".equals(rp.transport)) return List.of(Flow.Protocol.TCP, Flow.Protocol.UDP);
+        Flow.Protocol protocol = Flow.Protocol.ofTransport(rp.transport);
+        return protocol == null ? List.of() : List.of(protocol);
+    }
+
+    /** The row's port or range as a flow names it: empty for "all ports". */
+    private static List<Flow.PortRange> portsOf(ResourcePort rp) {
+        return rp.port == 0 ? List.of() : List.of(new Flow.PortRange(rp.port, rp.portEnd));
     }
 
     /**
@@ -839,47 +831,8 @@ public class RuleBuilder {
         return out.toString() + "~";
     }
 
-    /** Longest kernel log prefix, in bytes, without the terminating NUL. */
-    private static final int LOG_PREFIX_MAX_BYTES = 127;
-
-    /**
-     * egress-audit-log: precedes an accept rule with a rate-limited log of the
-     * same match, so the journal shows who reached a partner system through
-     * the hub's public address ({@code journalctl -k --grep islandr-egress}).
-     *
-     * <p>The log is its own statement list rather than a clause in the accept
-     * rule: inside one rule an exceeded {@code limit} ends the match, and the
-     * packet would stop being accepted. Only a connection's first packet is
-     * logged ({@code ct state new}), at most one per minute per rule. Both
-     * lines share one map entry, so the rule count stays the count of grants.
-     */
-    private static String withEgressLog(String acceptRule, String peerName) {
-        int at = acceptRule.indexOf(" accept comment ");
-        if (at < 0) return acceptRule;
-        String prefix = fitBytes("islandr-egress " + printable(peerName), LOG_PREFIX_MAX_BYTES - 1) + " ";
-        return acceptRule.substring(0, at) + " ct state new limit rate 1/minute log prefix \"" + prefix + "\"\n"
-                + acceptRule;
-    }
-
-    /** {@link #escape} plus control characters, which a log line has no use for. */
-    private static String printable(String s) {
-        return escape(s).replaceAll("\\p{Cntrl}", " ");
-    }
-
-    /** Cuts to at most {@code max} UTF-8 bytes on a character boundary. */
-    private static String fitBytes(String s, int max) {
-        byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length <= max) return s;
-        CharBuffer out = CharBuffer.allocate(s.length());
-        StandardCharsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.IGNORE)
-                .onUnmappableCharacter(CodingErrorAction.IGNORE)
-                .decode(ByteBuffer.wrap(bytes, 0, max), out, true);
-        out.flip();
-        return out.toString();
-    }
-
-    private static String escape(String s) {
+    /** Takes out what would end a quoted string in the ruleset. */
+    static String escape(String s) {
         if (s == null) return "";
         return s.replace("\"", "").replace("\\", "").replace("\n", " ");
     }

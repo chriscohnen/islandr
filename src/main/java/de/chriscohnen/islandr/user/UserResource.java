@@ -35,6 +35,7 @@ import java.util.Map;
 public class UserResource {
 
     @Inject AuditService audit;
+    @Inject de.chriscohnen.islandr.acl.DeletionAudit deletions;
     @Inject RulesetService rulesets;
     @Inject UserAccessService access;
     @Inject de.chriscohnen.islandr.webhook.WebhookDispatcher webhooks;
@@ -174,8 +175,9 @@ public class UserResource {
             access.withdrawPeerAccess(u.id);
         } else {
             for (de.chriscohnen.islandr.peer.Peer p : access.restorePeerAccess(u.id, body.restorePeerIds())) {
-                audit.logEvent(a.principal(), "peer.enable", "Peer:" + p.name + " (" + p.id + ")",
-                        Map.of("name", p.name, "assignedIp", p.assignedIp, "reason", "user enabled"));
+                Map<String, Object> detail = de.chriscohnen.islandr.peer.PeerAudit.detail(p.name, p.assignedIp, p.assignedIpv6);
+                detail.put("reason", "user enabled");
+                audit.logEvent(a.principal(), "peer.enable", "Peer:" + p.name + " (" + p.id + ")", detail);
                 webhooks.publish(de.chriscohnen.islandr.webhook.WebhookEventType.PEER_ENABLED,
                         a.principal(), "Peer:" + p.id, Map.of("peerId", p.id, "name", p.name));
             }
@@ -343,7 +345,10 @@ public class UserResource {
         before.put("email", u.email);
         before.put("isAdmin", u.isAdmin);
         events.deleted(u, a.principal(), UserEvents.SOURCE_LOCAL);
+        // Read first: the port shares hang on the devices that go next.
+        Map<String, Object> cascade = deletions.ofUser(id);
         before.put("devices", access.deleteDevices(id));
+        before.putAll(cascade);
         u.delete();
         audit.logDelete(a.principal(), "user.delete", "User:" + u.name + " (" + id + ")", before);
         // The FK cascade takes the role links and direct grants; the user-bound

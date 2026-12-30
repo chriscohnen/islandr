@@ -243,7 +243,7 @@ export default defineComponent({
               </tr>
               <tr v-if="expanded[row.id] && row.meta" class="subrow">
                 <td colspan="5">
-                  <pre class="conf-block" style="max-height: 200px">{{ prettyMeta(row.meta) }}</pre>
+                  <pre class="conf-block" style="max-height: 60vh">{{ prettyMeta(row.meta) }}</pre>
                 </td>
               </tr>
             </template>

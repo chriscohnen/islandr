@@ -638,7 +638,7 @@ export default defineComponent({
         <button class="btn btn-primary btn-sm" :disabled="rsvBusy === p.id"
                 @click="approveReservation(p)">{{ t('acl.rsv_approve') }}</button>
       </div>
-      <div v-if="rsvError" style="font-size:var(--text-xs); color:var(--danger); margin-top:var(--space-2)">{{ rsvError }}</div>
+      <div v-if="rsvError" style="font-size:var(--text-xs); color:var(--danger-fg); margin-top:var(--space-2)">{{ rsvError }}</div>
     </div>
 
     <div v-if="loading" style="display: flex; flex-direction: column; gap: var(--space-3)">

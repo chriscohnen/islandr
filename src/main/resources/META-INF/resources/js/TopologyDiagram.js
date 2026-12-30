@@ -155,7 +155,7 @@ function peerExtent(d) {
   if (!d.label) {
     return [{ x: d.x - LIVE_DOT_R, y: d.y - LIVE_DOT_R }, { x: d.x + LIVE_DOT_R, y: d.y + LIVE_DOT_R + 4 }];
   }
-  const w = Math.max((d.peer.name || "").length * 6.0, (d.peer.assignedIp || "").length * 5.4);
+  const w = Math.max((d.peer.name || "").length * 6.0, (d.sub || "").length * 5.4);
   const l = d.label;
   const lx0 = l.anchor === "middle" ? d.x - w / 2 : l.anchor === "start" ? d.x + l.x : d.x + l.x - w;
   return [
@@ -240,7 +240,7 @@ export default defineComponent({
     livePeers:        { type: Array,  default: () => [] },
     // topology-peer-detail-levels: uncapped connected/stale/disconnected
     // totals behind livePeers — null from callers that don't track peers at
-    // all (the portal's "my resources" reuse of this component).
+    // all (the portal, which passes the user's own few devices).
     peerStatusCounts: { type: Object,  default: null },
     resourceOverflow: { type: Number, default: 0 },
     endpoint:         { type: String, default: "" },
@@ -594,12 +594,12 @@ export default defineComponent({
     // driven by the *uncapped* connected+stale total (peerStatusCounts) —
     // not livePeers.length, which is capped at PEER_TIER2_MAX and would
     // under-report once a hub actually has that many peers. "none" when
-    // there's nothing live at all (nothing to draw) and "icons"/"collapsed"
-    // fall back sensibly when peerStatusCounts itself wasn't provided (the
-    // portal's "my resources" reuse of this component never shows peers).
+    // there's nothing live at all (nothing to draw). Without peerStatusCounts
+    // (the portal) livePeers is the complete list and its length decides.
     peerTier() {
-      if (!this.peerStatusCounts) return this.relevantLivePeers.length === 0 ? "none" : "icons";
-      const total = (this.peerStatusCounts.connected || 0) + (this.peerStatusCounts.stale || 0);
+      const total = this.peerStatusCounts
+        ? (this.peerStatusCounts.connected || 0) + (this.peerStatusCounts.stale || 0)
+        : this.relevantLivePeers.length;
       if (total === 0) return "none";
       if (total <= PEER_TIER1_MAX) return "icons";
       if (total <= PEER_TIER2_MAX) return "orbit";
@@ -634,7 +634,7 @@ export default defineComponent({
       const angles = freeArcAngles(list.length, obstacles);
       return list.map((p, i) => {
         const angle = angles[i];
-        return { peer: p, angle,
+        return { peer: p, angle, sub: this.peerSubLabel(p),
                  x: CX + orbit * Math.cos(angle), y: CY + orbit * Math.sin(angle),
                  label: icons ? radialPeerLabel(angle, PEER_ICON_R) : null };
       });
@@ -656,7 +656,7 @@ export default defineComponent({
         const orbit = icons ? EDGE_HUB_PEER_ICON_ORBIT : EDGE_HUB_PEER_ORBIT;
         peers.forEach((p, i) => {
           const { x, y } = localPolar(item.x, item.y, angles[i], orbit);
-          out.push({ peer: p, hub: item.hub, x, y,
+          out.push({ peer: p, hub: item.hub, x, y, sub: this.peerSubLabel(p),
                      label: icons ? radialPeerLabel(angles[i], PEER_ICON_R) : null });
         });
       }
@@ -1002,9 +1002,27 @@ export default defineComponent({
     // field at all, and every peer it returns handshook within the last 3
     // minutes anyway, so "not explicitly stale" is the correct read there.
     peerStatusClass(peer) {
-      return peer.connectionStatus === "STALE" ? "stale" : "live";
+      return peer.connectionStatus === "STALE" || peer.connectionStatus === "DISCONNECTED" ? "stale" : "live";
+    },
+    // The portal also lists devices without a tunnel, so a device's line there reads like a gateway's.
+    peerLinkClass(peer) {
+      if (this.portal) return ["link", peer.connectionStatus === "CONNECTED" ? "" : "link-down"];
+      return ["link-live", peer.trafficTier === "flowing" ? "link-flowing" : "",
+              peer.trafficTier === "flowing-heavy" ? "link-flowing-heavy" : ""];
+    },
+    // The line under a device's name: its address for the admin, for its owner whether it is connected.
+    peerSubLabel(peer) {
+      return this.portal ? this.portalPeerState(peer) : peer.assignedIp || peer.assignedIpv6;
+    },
+    portalPeerState(peer) {
+      return t(peer.connectionStatus === "CONNECTED" ? "topology.portal_connected" : "topology.portal_disconnected");
     },
     peerTooltipDetail(peer) {
+      if (this.portal) {
+        if (!peer.lastSeenAt) return t("topology.portal_never_connected");
+        if (peer.connectionStatus === "CONNECTED") return this.portalPeerState(peer);
+        return `${this.portalPeerState(peer)} · ${t("topology.portal_last_connected", { when: relativeTime(peer.lastSeenAt) })}`;
+      }
       const status = peer.connectionStatus === "CONNECTED"
           ? t("topology.peer_status_connected") : t("topology.peer_status_stale");
       return `${status} · ${relativeTime(peer.lastSeenAt)}`;
@@ -1185,7 +1203,7 @@ export default defineComponent({
       this.edgeHubTooltip = { ...this.edgeHubTooltip, x: event.clientX - rect.left + 14, y: event.clientY - rect.top - 10 };
     },
     hideEdgeHubTooltip() { this.edgeHubTooltip = null; },
-    // edge-online-status: an enabled edge is "online" only while its agent keeps reporting. The
+    // edge-online-status: an enabled edge is "online" only while it keeps reporting. The
     // portal passes no reportState (null) and keeps the plain enabled/disabled wording.
     edgeHubStateText(hub) {
       if (!hub.enabled) return t("topology.edge_hub_disabled");
@@ -1197,12 +1215,12 @@ export default defineComponent({
     edgeHubRingStyle(hub) {
       if (!hub.enabled || hub.reportState === "NEVER") return "stroke: var(--fg3); stroke-width:2";
       if (hub.reportState === "STALE") return "stroke: var(--warning-fg); stroke-width:2.5; stroke-dasharray: 5 4";
-      return "stroke: var(--status-ok); stroke-width:2.5";
+      return "stroke: var(--success-fg); stroke-width:2.5";
     },
     gatewayRingStyle(item) {
       if (item.expanded) return "stroke: var(--accent); stroke-width: 3";
       return item.gateway.gatewayOnline
-        ? "stroke: var(--status-ok); stroke-width: 2.5"
+        ? "stroke: var(--success-fg); stroke-width: 2.5"
         : "stroke: var(--fg3); stroke-width: 2";
     },
     networkRingStyle(item) {
@@ -1366,7 +1384,7 @@ export default defineComponent({
              recent handshake activity, so the link is thin/dashed-feeling
              (link-live) unlike the static topology below. -->
         <path v-for="d in livePeerLayout" :key="'ll-'+d.peer.id"
-              :class="['link-live', d.peer.trafficTier === 'flowing' ? 'link-flowing' : '', d.peer.trafficTier === 'flowing-heavy' ? 'link-flowing-heavy' : '']"
+              :class="peerLinkClass(d.peer)"
               :d="linkPath(CX, CY, d.x, d.y, 0.1)" />
 
         <!-- Tier 1 ("wenige Peers", ≤8): a real device icon + status ring,
@@ -1391,8 +1409,8 @@ export default defineComponent({
                  and a presentation attribute would lose to it. -->
             <text class="live-label" :x="d.label.x" :y="d.label.nameY"
                   :style="{ textAnchor: d.label.anchor }">{{ d.peer.name || t('topology.unknown_peer') }}</text>
-            <text v-if="d.peer.assignedIp" class="live-ip" :x="d.label.x" :y="d.label.ipY"
-                  :style="{ textAnchor: d.label.anchor }">{{ d.peer.assignedIp }}</text>
+            <text v-if="d.sub" class="live-ip" :x="d.label.x" :y="d.label.ipY"
+                  :style="{ textAnchor: d.label.anchor }">{{ d.sub }}</text>
           </g>
         </template>
 
@@ -1433,7 +1451,7 @@ export default defineComponent({
         <!-- edge-hub-radial-topology: edge hub-to-peer links, same visual
              language as the central hub's own live-peer links. -->
         <path v-for="d in edgeHubPeerLayout" :key="'ehpl-'+d.peer.id"
-              :class="['link-live', d.peer.trafficTier === 'flowing' ? 'link-flowing' : '', d.peer.trafficTier === 'flowing-heavy' ? 'link-flowing-heavy' : '']"
+              :class="peerLinkClass(d.peer)"
               :style="nodeFocusStyle(edgeHubIsRelevant(d.hub.id))"
               :d="linkPath(edgeHubById.get(d.hub.id).x, edgeHubById.get(d.hub.id).y, d.x, d.y, 0.1)" />
 
@@ -1485,8 +1503,8 @@ export default defineComponent({
                v-html="peerDeviceIconMarkup(d.peer.deviceType)" />
             <text class="live-label" :x="d.label.x" :y="d.label.nameY"
                   :style="{ textAnchor: d.label.anchor }">{{ d.peer.name || t('topology.unknown_peer') }}</text>
-            <text v-if="d.peer.assignedIp" class="live-ip" :x="d.label.x" :y="d.label.ipY"
-                  :style="{ textAnchor: d.label.anchor }">{{ d.peer.assignedIp }}</text>
+            <text v-if="d.sub" class="live-ip" :x="d.label.x" :y="d.label.ipY"
+                  :style="{ textAnchor: d.label.anchor }">{{ d.sub }}</text>
           </g>
           <circle v-else
                   :cx="d.x" :cy="d.y" :r="LIVE_DOT_R"
@@ -1644,12 +1662,12 @@ export default defineComponent({
         </div>
         <div style="font-size: var(--text-xs); color: var(--fg3); font-family: var(--font-sans); text-transform: none; letter-spacing: 0">
           <div v-if="!portal && gatewayTooltip.gateway.gatewayIp" style="margin-bottom: 2px">
-            <span :style="gatewayTooltip.gateway.gatewayOnline ? 'color:var(--status-ok)' : 'color:var(--fg3)'"
+            <span :style="gatewayTooltip.gateway.gatewayOnline ? 'color:var(--success-fg)' : 'color:var(--fg3)'"
                   style="font-size:9px">{{ gatewayTooltip.gateway.gatewayOnline ? '●' : '○' }}</span>
             <span style="font-family: var(--font-mono); color: var(--fg2)">{{ gatewayTooltip.gateway.gatewayIp }}</span>
           </div>
           <div v-if="portal">
-            <span :style="gatewayTooltip.gateway.gatewayOnline ? 'color:var(--status-ok)' : 'color:var(--fg3)'"
+            <span :style="gatewayTooltip.gateway.gatewayOnline ? 'color:var(--success-fg)' : 'color:var(--fg3)'"
                   style="font-size:9px">{{ gatewayTooltip.gateway.gatewayOnline ? '●' : '○' }}</span>
             {{ gatewayTooltip.gateway.gatewayOnline ? t('topology.portal_connected') : t('topology.portal_disconnected') }}
           </div>
@@ -1712,7 +1730,7 @@ export default defineComponent({
           <span style="font-size: 9px; color: var(--fg3)">→</span> {{ t('topology.resource_via_hub') }}
         </div>
         <div v-else style="font-size: var(--text-xs); margin-bottom: 4px">
-          <span :style="'color:' + (tooltip.reachability === 'live' ? 'var(--status-ok)' : 'var(--fg3)')"
+          <span :style="'color:' + (tooltip.reachability === 'live' ? 'var(--success-fg)' : 'var(--fg3)')"
                 style="font-size:9px">{{ tooltip.reachability === 'live' ? '●' : tooltip.reachability === 'down' ? '◌' : '○' }}</span>
           <span :style="'color:' + (tooltip.reachability === 'down' ? 'var(--fg3)' : 'var(--fg2)')">
             {{ tooltip.reachability === 'live' ? t('topology.resource_gateway_live')
@@ -1753,8 +1771,8 @@ export default defineComponent({
           {{ peerTooltip.peer.name || t('topology.unknown_peer') }}
           <span v-if="peerTooltip.peer.isRoadwarrior" class="badge badge-neutral" style="font-weight: 400">{{ t('peers.roadwarrior_badge') }}</span>
         </div>
-        <div v-if="peerTooltip.peer.assignedIp" class="mono" style="font-size: var(--text-xs); color: var(--fg2); margin-bottom: 2px">
-          {{ peerTooltip.peer.assignedIp }}
+        <div v-if="peerTooltip.peer.assignedIp || peerTooltip.peer.assignedIpv6" class="mono" style="font-size: var(--text-xs); color: var(--fg2); margin-bottom: 2px">
+          {{ peerTooltip.peer.assignedIp || peerTooltip.peer.assignedIpv6 }}
         </div>
         <div style="font-size: var(--text-xs); color: var(--fg2); margin-bottom: 2px">
           {{ peerTooltipDetail(peerTooltip.peer) }}
@@ -1782,7 +1800,7 @@ export default defineComponent({
           {{ edgeHubTooltip.hub.name }}
         </div>
         <div style="font-size: var(--text-xs); color: var(--fg2)">
-          <span :style="edgeHubTooltip.hub.enabled && edgeHubTooltip.hub.reportState !== 'STALE' && edgeHubTooltip.hub.reportState !== 'NEVER' ? 'color:var(--status-ok)' : 'color:var(--fg3)'"
+          <span :style="edgeHubTooltip.hub.enabled && edgeHubTooltip.hub.reportState !== 'STALE' && edgeHubTooltip.hub.reportState !== 'NEVER' ? 'color:var(--success-fg)' : 'color:var(--fg3)'"
                 style="font-size:9px">{{ edgeHubTooltip.hub.enabled && edgeHubTooltip.hub.reportState !== 'STALE' ? '●' : '○' }}</span>
           {{ edgeHubStateText(edgeHubTooltip.hub) }}
         </div>

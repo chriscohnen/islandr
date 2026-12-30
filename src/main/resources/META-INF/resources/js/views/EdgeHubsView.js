@@ -33,8 +33,7 @@ export default defineComponent({
     if (this._offEscape) this._offEscape();
   },
   methods: {
-    // The id goes into the edge agent's configuration (ISLANDR_EDGE_ID) and its API paths, and
-    // nowhere else shows it.
+    // The edge has to be told its id, it is part of the API paths, and nowhere else shows it.
     async copyEditId() {
       try { await navigator.clipboard.writeText(this.editId); } catch (e) { /* the id is on screen to copy by hand */ }
       this.idCopied = true;
@@ -174,13 +173,13 @@ export default defineComponent({
           </td>
           <td>
             <span style="display:inline-flex;align-items:center;gap:var(--space-2)">
-              <span :style="h.enabled ? 'color:var(--status-ok)' : 'color:var(--fg3)'" style="font-size:10px">{{ h.enabled ? '●' : '○' }}</span>
+              <span :style="h.enabled ? 'color:var(--success-fg)' : 'color:var(--fg3)'" style="font-size:10px">{{ h.enabled ? '●' : '○' }}</span>
               {{ h.enabled ? t('edge_hubs.status_enabled') : t('edge_hubs.status_disabled') }}
             </span>
           </td>
           <td class="mono">{{ h.lat }}, {{ h.lng }}</td>
           <td>{{ h.siteCount }}</td>
-          <!-- edge-status-plan-fields: an agent that reports nothing shows a dash;
+          <!-- edge-status-plan-fields: an edge that reports nothing shows a dash;
                a refused plan is named, not just coloured. -->
           <td>
             <span v-if="!h.lastSyncAt" class="muted">{{ t('edge_hubs.sync_never') }}</span>
@@ -223,9 +222,13 @@ export default defineComponent({
               <label for="edgeHubName">{{ t('edge_hubs.field_name') }}</label>
               <input id="edgeHubName" class="input" v-model="form.name" required :placeholder="t('edge_hubs.field_name_ph')" />
             </div>
-            <div class="field" style="margin-bottom: var(--space-4); display:flex; align-items:center; gap: var(--space-2)">
-              <input id="edgeHubEnabled" type="checkbox" v-model="form.enabled" style="width:15px;height:15px;accent-color:var(--accent);margin:0" />
-              <label for="edgeHubEnabled" style="margin:0">{{ t('edge_hubs.field_enabled') }}</label>
+            <div class="field" style="margin-bottom: var(--space-4)">
+              <div style="display:flex; align-items:center; gap: var(--space-2)">
+                <input id="edgeHubEnabled" type="checkbox" v-model="form.enabled" aria-describedby="edgeHubEnabledHint"
+                       style="width:15px;height:15px;accent-color:var(--accent);margin:0" />
+                <label for="edgeHubEnabled" style="margin:0">{{ t('edge_hubs.field_enabled') }}</label>
+              </div>
+              <div id="edgeHubEnabledHint" class="field-hint">{{ t('edge_hubs.field_enabled_hint') }}</div>
             </div>
             <div style="display:flex; gap: var(--space-4); margin-bottom: var(--space-4)">
               <div class="field" style="flex:1">

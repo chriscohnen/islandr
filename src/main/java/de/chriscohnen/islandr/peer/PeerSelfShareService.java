@@ -1,6 +1,8 @@
 package de.chriscohnen.islandr.peer;
 
 import de.chriscohnen.islandr.acl.ReservationService;
+import de.chriscohnen.islandr.audit.AuditService;
+import de.chriscohnen.islandr.firewall.RulesetService;
 import de.chriscohnen.islandr.settings.SettingsService;
 import de.chriscohnen.islandr.user.User;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -12,6 +14,7 @@ import jakarta.ws.rs.NotFoundException;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 /**
  * peer-self-share: lets a peer's owner hand one of their own ports to a
@@ -26,6 +29,8 @@ import java.util.List;
 public class PeerSelfShareService {
 
     @Inject SettingsService settings;
+    @Inject AuditService audit;
+    @Inject RulesetService rulesets;
 
     /**
      * @return the new share, or {@code null} when the target is unknown or may
@@ -85,5 +90,18 @@ public class PeerSelfShareService {
         }
         if (share.revokedAt == null) share.revokedAt = Instant.now();
         return share;
+    }
+
+    /**
+     * BR-051: the admin moved the switch. Off ends what is running, so that nothing stays open that
+     * its owner can no longer revoke. On ends it too: a hub that was switched off by an older
+     * version, or by an imported configuration, may still hold rows that never ended.
+     */
+    @Transactional
+    public void switched(String actor) {
+        int ended = PeerSelfShare.endRunning(Instant.now());
+        if (ended == 0) return;
+        audit.logEvent(actor, "peer.shares_ended", "Settings:singleton", Map.of("count", ended));
+        rulesets.recomputeFromHook();
     }
 }

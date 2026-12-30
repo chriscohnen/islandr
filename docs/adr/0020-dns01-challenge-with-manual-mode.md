@@ -54,7 +54,7 @@ Baseline: **A — Cloudflare API + manual mode, fixed propagation wait** (the de
 - `Settings` gains 10 new columns (`acme_challenge_type`, `acme_dns_provider`, `acme_dns_api_token`, 6 `acme_dns_pending_*` columns for the manual mode's cross-request state) via `V49__acme_dns01.sql`.
 - A new unauthenticated-adjacent admin endpoint, `POST /api/v1/settings/acme/dns-continue`, resumes a paused manual challenge — same "block up to ~60s, surface `acmeLastError` on failure, 200 not 5xx" pattern as `enableAcme` already established.
 - **R-167** — The Cloudflare API token is a new secret category, stored encrypted-at-rest the same way as `tlsKeyPem` ([ADR-0007](0007-private-key-retention.md)'s pattern), but scoped to a third-party API rather than islandr's own crypto material — a leaked token grants DNS-write access to the operator's zone, not just islandr. Mitigation: token is never echoed back in any API response; the field hint in the UI documents the minimal required scope (`Zone:DNS:Edit`), not a broader one. Since 1.8.0 the token can be kept out of the operator's own zone altogether; see the amendment below.
-- **R-168** — Manual-mode pending state (order/authz/challenge/finalize URLs) is held in the `Settings` singleton row indefinitely if the admin never returns to click "continue" — there is no timeout or expiry on a stale pending challenge. Mitigation: none implemented yet; a stale pending challenge is harmless (Let's Encrypt's own authorization objects expire server-side, so `continueManualDnsChallenge` would simply fail with an ACME-side error and the admin can re-run `enableAcme` to start over) but this is not yet surfaced as a distinct, actionable error message. Flagged for follow-up, not blocking.
+- **R-168** — Manual-mode pending state (order/authz/challenge/finalize URLs) is held in the `Settings` singleton row indefinitely if the admin never returns to click "continue" — there is no timeout or expiry on a stale pending challenge. Mitigation: none implemented yet; a stale pending challenge is harmless (Let's Encrypt's own authorization objects expire server-side, so `continueManualDnsChallenge` would simply fail with an ACME-side error and the admin can re-run `enableAcme` to start over) but this is not yet surfaced as a distinct, actionable error message. Flagged for follow-up, not blocking. Since 1.9.0 the renewal check settles it; see the amendment below.
 - Follow-up work, deliberately out of this ADR's scope: additional automated providers (Hetzner, IONOS, ...) via the existing `DnsProvider` interface, only if requested; a distinct "your pending DNS challenge expired, start over" error message for R-168.
 
 ## Amendment (1.8.0): the check record may live in another zone
@@ -64,6 +64,12 @@ Baseline: **A — Cloudflare API + manual mode, fixed propagation wait** (the de
 Islandr takes the target name as a setting (`acme_dns_challenge_name`, empty by default) and writes the TXT record there; the zone is looked up from that name, and the domain's own zone is never queried. It applies to the `cloudflare` mode only. In `manual` mode the operator decides where the record goes anyway.
 
 Islandr does not resolve the CNAME itself. That would need a DNS lookup from Java, which this ADR already decided against, and the operator knows the target because they created the entry. The cost: a typo or a missing CNAME shows up only when the ACME server rejects the challenge. The current certificate stays in use in that case.
+
+## Amendment (1.9.0): the renewal check leaves a waiting value alone
+
+Every order has a TXT value of its own. The daily renewal check and every restart placed a new order while one was still waiting for the admin, so the record they had just added no longer matched. Now the check asks the ACME server about the waiting order first (BR-052). While it is open, nothing changes. Once the server has rejected or dropped it, the check places a new order and the page shows its value, which also ends the stale state R-168 describes.
+
+The server is asked rather than a deadline stored: how long an order stays open is the server's decision (Let's Encrypt: about a week) and a rejected order is dead at once, whatever its age. The cost is one more request per check. If it gets no answer, the value stays.
 
 ## References
 

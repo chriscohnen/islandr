@@ -123,7 +123,7 @@ the activity poller compares the live peer list against the database on each
 about half a minute without restarting the service. If firewall writes are
 paused (Settings → Firewall, the default on a fresh install), nothing is written
 back, which is intended: an adopted hub stays untouched until you activate
-enforcement.
+enforcement. A container behind the host proxy has no such pause.
 
 To make the peers independent of islandr — before uninstalling, for instance —
 use **Peers → Export to wg0.conf** and append the downloaded `[Peer]` blocks to

@@ -1158,7 +1158,7 @@ export default defineComponent({
           </li>
           <li v-for="(u, i) in userSearchResults" :key="u.id" @mousedown.prevent="selectUserFromSearch(u)"
               :style="{ padding: 'var(--space-2) var(--space-3)', cursor: 'pointer', fontSize: 'var(--text-sm)',
-                        background: i === userSearchIndex ? 'var(--surface-hover)' : 'transparent' }">
+                        background: i === userSearchIndex ? 'var(--surface-2)' : 'transparent' }">
             <div>{{ u.name }}</div>
             <div style="font-size: var(--text-xs); color: var(--fg3); font-family: var(--font-mono)">{{ u.email }}</div>
           </li>

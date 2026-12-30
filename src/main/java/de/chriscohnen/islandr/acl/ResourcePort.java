@@ -146,4 +146,10 @@ public class ResourcePort extends PanacheEntityBase {
         if (portEnd != null) return port + "-" + portEnd;
         return String.valueOf(port);
     }
+
+    /** The port as the audit log names it: "443/tcp (https)". */
+    public String auditLabel() {
+        return portSpec() + "/" + transport
+                + (protocol != null && !protocol.isBlank() ? " (" + protocol + ")" : "");
+    }
 }

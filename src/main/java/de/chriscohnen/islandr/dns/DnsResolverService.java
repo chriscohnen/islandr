@@ -1,6 +1,5 @@
 package de.chriscohnen.islandr.dns;
 
-import de.chriscohnen.islandr.peer.IpSubnet;
 import io.quarkus.runtime.StartupEvent;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -22,12 +21,12 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Opt-in resource-name DNS resolver (ADR-0023) — a hand-rolled UDP/TCP
- * listener bound to the hub's own tunnel IP. Authoritative for the managed
+ * listener bound to the hub's own tunnel addresses, one per family the tunnel carries
+ * (BR-050: a device without IPv4 has no way to the IPv4 one). Authoritative for the managed
  * zone ({@link DnsQueryHandler}); everything else is forwarded verbatim to
  * the admin-configured upstream(s).
  *
@@ -59,9 +58,25 @@ public class DnsResolverService {
     @ConfigProperty(name = "islandr.dns.port", defaultValue = "53")
     int port;
 
-    private final AtomicBoolean running = new AtomicBoolean(false);
-    private volatile DatagramSocket udpSocket;
-    private volatile ServerSocket tcpSocket;
+    /** One bound address. {@code tcp} is null when only the UDP half could be bound. */
+    private record Listener(DatagramSocket udp, ServerSocket tcp) {
+        boolean tcpBound() {
+            return tcp != null && !tcp.isClosed() && tcp.isBound();
+        }
+
+        void close() {
+            udp.close();
+            if (tcp == null) return;
+            try {
+                tcp.close();
+            } catch (IOException ignored) {
+                // closing an already-broken socket — nothing to act on
+            }
+        }
+    }
+
+    /** What is bound right now, by address. Changed only by {@link #reconcile} and {@link #onShutdown}. */
+    private final Map<String, Listener> listeners = new ConcurrentHashMap<>();
 
     // One persistent UDP socket per upstream, reused across every forwarded
     // query instead of opening and closing a fresh one each time (real
@@ -88,24 +103,27 @@ public class DnsResolverService {
         reconcile();
     }
 
-    /** True while the UDP listener is actually bound — distinct from
-     *  {@code Settings.dnsResolverEnabled}, which can be true while this is
-     *  false (bind failed, e.g. missing {@code CAP_NET_BIND_SERVICE}; see
+    /** True while the UDP listener is actually bound on at least one address —
+     *  distinct from {@code Settings.dnsResolverEnabled}, which can be true while
+     *  this is false (bind failed, e.g. missing {@code CAP_NET_BIND_SERVICE}; see
      *  {@link #start}). The System → DNS status page shows both. */
     public boolean isRunning() {
-        return running.get();
+        return !listeners.isEmpty();
     }
 
-    /** True while the TCP listener is actually bound — distinct from {@link
-     *  #isRunning}, since the UDP half can be up while this one failed (the
-     *  port already held by another process, e.g. Pi-hole) or was never
-     *  attempted (not running at all). Package-private {@link #tcpSocket}
-     *  access for the regression test (dns-tcp-spin): asserting this instead
-     *  of reaching into the field directly keeps the test honest about using
-     *  the same signal the status page does. */
+    /** Whether queries to this address are answered. */
+    public boolean isListeningOn(String address) {
+        return listeners.containsKey(address);
+    }
+
+    /** True while the TCP listener is actually bound wherever the UDP one is —
+     *  distinct from {@link #isRunning}, since the UDP half can be up while this
+     *  one failed (the port already held by another process, e.g. Pi-hole) or was
+     *  never attempted (not running at all). The regression test (dns-tcp-spin)
+     *  asserts this instead of reaching into the field, which keeps it honest
+     *  about using the same signal the status page does. */
     public boolean isTcpRunning() {
-        ServerSocket s = tcpSocket;
-        return s != null && !s.isClosed() && s.isBound();
+        return isRunning() && listeners.values().stream().allMatch(Listener::tcpBound);
     }
 
     /** Whether a TCP socket object is retained at all — distinct from {@link
@@ -114,19 +132,24 @@ public class DnsResolverService {
      *  unbound socket, non-null yet never serving. Package-private; the
      *  regression test is the only caller. */
     boolean hasTcpSocket() {
-        return tcpSocket != null;
+        return listeners.values().stream().anyMatch(l -> l.tcp() != null);
     }
 
     @PreDestroy
-    void onShutdown() {
-        stop();
+    synchronized void onShutdown() {
+        List.copyOf(listeners.keySet()).forEach(this::stop);
         for (DatagramSocket sock : upstreamSockets.values()) sock.close();
         upstreamSockets.clear();
         upstreamLocks.clear();
     }
 
-    /** Starts or stops the listener to match {@code Settings.dnsResolverEnabled}.
-     *  Idempotent — a no-op when already in the desired state. */
+    /** Binds and releases addresses to match the settings: the hub's tunnel addresses while the
+     *  resolver is enabled, none otherwise. What is bound already is not touched, so adding an
+     *  IPv6 subnet does not interrupt IPv4 devices.
+     *
+     *  <p>An address that is no longer wanted is released only once every wanted one is bound.
+     *  Changing the subnet in the settings comes before changing the interface, and until the
+     *  new address exists there, the old one is the only one that answers. */
     public synchronized void reconcile() {
         DnsQueryHandler.ResolverConfig cfg;
         try {
@@ -135,24 +158,17 @@ public class DnsResolverService {
             // Settings row not seeded yet (fresh DB mid-migration) — nothing to do.
             return;
         }
-        if (cfg.enabled() && !running.get()) {
-            start(cfg.wgSubnet());
-        } else if (!cfg.enabled() && running.get()) {
-            stop();
+        List<String> wanted = cfg.enabled() ? cfg.listenAddresses() : List.of();
+        for (String address : wanted) {
+            if (!listeners.containsKey(address)) start(address);
+        }
+        if (!listeners.keySet().containsAll(wanted)) return;
+        for (String address : List.copyOf(listeners.keySet())) {
+            if (!wanted.contains(address)) stop(address);
         }
     }
 
-    private synchronized void start(String wgSubnet) {
-        if (running.get() || wgSubnet == null || wgSubnet.isBlank()) return;
-
-        String bindIp;
-        try {
-            bindIp = IpSubnet.parse(wgSubnet).networkAddress();
-        } catch (RuntimeException e) {
-            LOG.warnf("dns resolver: could not derive the hub tunnel IP from wgSubnet '%s' — %s",
-                    wgSubnet, e.getMessage());
-            return;
-        }
+    private void start(String bindIp) {
         InetSocketAddress addr = new InetSocketAddress(bindIp, port);
 
         DatagramSocket udp;
@@ -161,10 +177,11 @@ public class DnsResolverService {
             udp.setReuseAddress(true);
             udp.bind(addr);
         } catch (IOException e) {
-            LOG.warnf("dns resolver: could not bind UDP %s:%d (%s). If %d is a privileged port, " +
+            LOG.warnf("dns resolver: could not bind UDP %s port %d (%s). If %d is a privileged port, " +
                     "grant CAP_NET_BIND_SERVICE to the islandr process (systemd: " +
                     "AmbientCapabilities=CAP_NET_BIND_SERVICE) or set islandr.dns.port to an " +
-                    "unprivileged port and forward it externally. The resolver stays off until " +
+                    "unprivileged port and forward it externally. Otherwise check that the WireGuard " +
+                    "interface has this address. The resolver does not answer there until " +
                     "this is fixed and the setting is saved again.", bindIp, port, e.getMessage(), port);
             return;
         }
@@ -181,48 +198,37 @@ public class DnsResolverService {
                 throw e;
             }
         } catch (IOException e) {
-            LOG.warnf("dns resolver: could not bind TCP %s:%d (%s) — continuing UDP-only. " +
+            LOG.warnf("dns resolver: could not bind TCP %s port %d (%s) — continuing UDP-only. " +
                     "This resolver's own answers are always small, so TCP fallback (RFC 1035's " +
                     "truncated-response path) is a completeness nicety here, not a functional gap.",
                     bindIp, port, e.getMessage());
         }
 
-        udpSocket = udp;
-        tcpSocket = tcp;
-        running.set(true);
-        Thread.ofVirtual().name("dns-resolver-udp").start(this::udpLoop);
+        Listener listener = new Listener(udp, tcp);
+        listeners.put(bindIp, listener);
+        Thread.ofVirtual().name("dns-resolver-udp").start(() -> udpLoop(listener.udp()));
         if (tcp != null) {
-            Thread.ofVirtual().name("dns-resolver-tcp").start(this::tcpLoop);
+            Thread.ofVirtual().name("dns-resolver-tcp").start(() -> tcpLoop(listener.tcp()));
         }
-        LOG.infof("dns resolver: listening on %s:%d (udp%s)",
+        LOG.infof("dns resolver: listening on %s port %d (udp%s)",
                 bindIp, port, tcp != null ? "+tcp" : " only — tcp bind failed, see above");
     }
 
-    private synchronized void stop() {
-        if (!running.get()) return;
-        running.set(false);
-        if (udpSocket != null) udpSocket.close();
-        if (tcpSocket != null) {
-            try {
-                tcpSocket.close();
-            } catch (IOException ignored) {
-                // closing an already-broken socket — nothing to act on
-            }
-        }
-        udpSocket = null;
-        tcpSocket = null;
-        LOG.info("dns resolver: stopped");
+    private void stop(String address) {
+        Listener listener = listeners.remove(address);
+        if (listener == null) return;
+        listener.close();
+        LOG.infof("dns resolver: stopped on %s", address);
     }
 
-    private void udpLoop() {
-        DatagramSocket socket = udpSocket;
+    private void udpLoop(DatagramSocket socket) {
         byte[] buf = new byte[UDP_BUFFER_SIZE];
-        while (running.get() && !socket.isClosed()) {
+        while (!socket.isClosed()) {
             DatagramPacket packet = new DatagramPacket(buf, buf.length);
             try {
                 socket.receive(packet);
             } catch (IOException e) {
-                if (!running.get() || socket.isClosed()) break;
+                if (socket.isClosed()) break;
                 LOG.debugf("dns resolver: udp receive failed — %s", e.getMessage());
                 pauseAfterError();
                 continue;
@@ -242,14 +248,13 @@ public class DnsResolverService {
         }
     }
 
-    private void tcpLoop() {
-        ServerSocket server = tcpSocket;
-        while (running.get() && !server.isClosed()) {
+    private void tcpLoop(ServerSocket server) {
+        while (!server.isClosed()) {
             Socket conn;
             try {
                 conn = server.accept();
             } catch (IOException e) {
-                if (!running.get() || server.isClosed() || !server.isBound()) break;
+                if (server.isClosed() || !server.isBound()) break;
                 LOG.debugf("dns resolver: tcp accept failed — %s", e.getMessage());
                 pauseAfterError();
                 continue;
@@ -297,7 +302,7 @@ public class DnsResolverService {
     /** Parses, resolves (authoritative or forward), returns the bytes to send
      *  back — or {@code null} if nothing should be sent (malformed request,
      *  or a forward that got no upstream reply in time). */
-    private byte[] handle(byte[] query, String sourceIp) {
+    byte[] handle(byte[] query, String sourceIp) {
         DnsWireFormat.Query parsed;
         try {
             parsed = DnsWireFormat.parseQuery(query, query.length);
@@ -324,7 +329,7 @@ public class DnsResolverService {
         }
         if (resolution instanceof DnsQueryHandler.Resolution.Answer answer) {
             stats.recordLocal();
-            if (literalAddressBytes(answer.ip()) == null) {
+            if (literalAddressBytes(answer.ip()) == null && literalAddressBytes(answer.ip6()) == null) {
                 return DnsWireFormat.buildError(query, parsed, DnsWireFormat.RCODE_NXDOMAIN);
             }
             // Only A and AAAA carry addresses; any other type (HTTPS, TXT, ...) for a
@@ -360,7 +365,9 @@ public class DnsResolverService {
         return null;
     }
 
+    /** Null in, null out: {@code getByName(null)} would answer with the loopback address. */
     private static byte[] literalAddressBytes(String ip) {
+        if (ip == null) return null;
         try {
             return InetAddress.getByName(ip).getAddress();
         } catch (UnknownHostException e) {

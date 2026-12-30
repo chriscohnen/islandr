@@ -58,6 +58,7 @@ class DnsQueryHandlerTest {
         s.dnsResolverZone = null;
         s.dnsResolverUpstream = null;
         s.dnsResolveAllResourcesAndPeers = false;
+        s.peerSelfShareEnabled = false;
         s.wgClientDns = null;
         // V3's seeded default — one of this class's own tests (the hub-name-
         // collision one) overwrites it to get a predictable hub answer; left
@@ -565,6 +566,7 @@ class DnsQueryHandlerTest {
         Settings s = Settings.findById(Settings.SINGLETON_ID);
         s.dnsResolverEnabled = true;
         s.dnsResolverZone = ZONE;
+        s.peerSelfShareEnabled = true;
 
         User owner = User.createNew("Owner-" + suffix, "owner-gate-" + suffix + "@firma.de");
         owner.persist();

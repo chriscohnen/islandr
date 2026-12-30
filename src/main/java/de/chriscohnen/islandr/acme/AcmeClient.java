@@ -95,7 +95,7 @@ final class AcmeClient {
             JsonNode body = resp.body().length == 0 ? null : JSON.readTree(resp.body());
             if (resp.status() >= 400) {
                 String problem = body != null ? body.toString() : resp.text();
-                throw new AcmeException("ACME request to " + url + " failed: HTTP " + resp.status() + " " + problem);
+                throw new AcmeException("ACME request to " + url + " failed: HTTP " + resp.status() + " " + problem, resp.status());
             }
             return new AcmeResponse(resp.status(), body, resp.headers());
         } catch (AcmeException e) {

@@ -46,7 +46,7 @@ class WgImportSitePeerTest {
     void importAsSite_persistsTypeAndRoutedCidrs() {
         String pk = key();
         List<PeerDto.WgImportResult> res = peers.wgImport(List.of(new PeerDto.WgImportEntry(
-                pk, "branch-gw", "10.8.0.201", null, "site", "192.168.77.0/24")));
+                pk, "branch-gw", "10.8.0.201", null, null, "site", "192.168.77.0/24")));
 
         assertThat(res).singleElement()
                 .extracting(PeerDto.WgImportResult::status).isEqualTo("imported");
@@ -60,7 +60,7 @@ class WgImportSitePeerTest {
     @Test
     void importAsSite_withoutCidrs_isRejected() {
         assertThatThrownBy(() -> peers.wgImport(List.of(new PeerDto.WgImportEntry(
-                key(), "broken-gw", "10.8.0.202", null, "site", null))))
+                key(), "broken-gw", "10.8.0.202", null, null, "site", null))))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("siteAllowedCidrs");
     }
@@ -68,7 +68,7 @@ class WgImportSitePeerTest {
     @Test
     void importAsClient_withCidrs_isRejected() {
         assertThatThrownBy(() -> peers.wgImport(List.of(new PeerDto.WgImportEntry(
-                key(), "confused", "10.8.0.203", null, "client", "192.168.77.0/24"))))
+                key(), "confused", "10.8.0.203", null, null, "client", "192.168.77.0/24"))))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("siteAllowedCidrs");
     }

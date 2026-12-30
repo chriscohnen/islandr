@@ -42,8 +42,12 @@ public class GoogleWorkspaceClient {
             String email,
             String name,
             boolean suspended,
+            boolean archived,
             String avatarUrl
-    ) {}
+    ) {
+        /** Neither a suspended nor an archived account can sign in at Google. */
+        public boolean blocked() { return suspended || archived; }
+    }
 
     /**
      * Lists all users in the domain derived from {@code impersonationEmail}.
@@ -63,13 +67,13 @@ public class GoogleWorkspaceClient {
                     .append("?domain=").append(domain)
                     .append("&maxResults=500")
                     .append("&projection=basic")
-                    .append("&fields=users(primaryEmail,name/fullName,suspended,thumbnailPhotoUrl),nextPageToken");
+                    .append("&fields=users(primaryEmail,name/fullName,suspended,archived,thumbnailPhotoUrl),nextPageToken");
             if (pageToken != null) url.append("&pageToken=").append(pageToken);
 
             HttpFetcher.Response r = http.get(url.toString(), Map.of(
                     "Authorization", "Bearer " + accessToken));
             if (r.status() != 200) {
-                throw new RuntimeException("Directory API returned " + r.status() + ": " + r.text());
+                throw new RuntimeException("Google refused to list the accounts (HTTP " + r.status() + ")" + reason(r));
             }
 
             JsonNode root = mapper.readTree(r.body());
@@ -80,6 +84,7 @@ public class GoogleWorkspaceClient {
                             u.path("primaryEmail").asText(null),
                             u.path("name").path("fullName").asText(null),
                             u.path("suspended").asBoolean(false),
+                            u.path("archived").asBoolean(false),
                             u.path("thumbnailPhotoUrl").asText(null)
                     ));
                 }
@@ -107,9 +112,23 @@ public class GoogleWorkspaceClient {
                        "assertion", jwt),
                 Map.of());
         if (r.status() != 200) {
-            throw new RuntimeException("token endpoint returned " + r.status() + ": " + r.text());
+            throw new RuntimeException("Google refused the service account (HTTP " + r.status() + ")" + reason(r));
         }
-        return mapper.readTree(r.body()).path("access_token").asText(null);
+        String token = mapper.readTree(r.body()).path("access_token").asText(null);
+        if (token == null || token.isBlank()) throw new RuntimeException("Google sent no access token");
+        return token;
+    }
+
+    /** Google's own sentence about what is wrong, without the JSON around it; empty if there is none. */
+    private String reason(HttpFetcher.Response r) {
+        try {
+            JsonNode body = mapper.readTree(r.body());
+            // The token endpoint says error_description, the Directory API error.message.
+            String text = body.path("error_description").asText(body.path("error").path("message").asText(""));
+            return text.isBlank() ? "" : ": " + text;
+        } catch (java.io.IOException e) {
+            return "";
+        }
     }
 
     private static PrivateKey loadPrivateKey(String pem) throws Exception {

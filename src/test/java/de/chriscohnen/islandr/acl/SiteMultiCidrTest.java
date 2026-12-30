@@ -52,6 +52,7 @@ class SiteMultiCidrTest {
             SiteExtraCidr.deleteAll();
             Site.delete("name like ?1", MARK + "-%");
             Peer.delete("name like ?1", MARK + "-%");
+            settings.get().wanInterface = null;
         });
     }
 

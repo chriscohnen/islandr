@@ -1,0 +1,143 @@
+{
+  "planVersion": 2,
+  "serial": 42,
+  "generatedAt": "2026-12-29T18:00:00Z",
+  "edge": {
+    "id": "edge-1",
+    "name": "branch-office"
+  },
+  "networks": [
+    "10.30.0.0/24",
+    "10.31.0.0/24",
+    "fd30::/64"
+  ],
+  "tunnelSubnets": [
+    "10.8.0.0/24",
+    "fd11::/64"
+  ],
+  "peers": [
+    {
+      "id": "p-anna",
+      "name": "anna-laptop",
+      "publicKey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+      "allowedIps": [
+        "10.8.0.17/32",
+        "fd11::17/128"
+      ],
+      "hasPresharedKey": true
+    },
+    {
+      "id": "p-bob",
+      "name": "bob-phone",
+      "publicKey": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+      "allowedIps": [
+        "10.8.0.20/32"
+      ],
+      "hasPresharedKey": false
+    },
+    {
+      "id": "p-gw",
+      "name": "workshop-gateway",
+      "publicKey": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+      "allowedIps": [
+        "10.8.0.30/32",
+        "10.30.0.0/24"
+      ],
+      "hasPresharedKey": false
+    },
+    {
+      "id": "p-gw2",
+      "name": "warehouse-gateway",
+      "publicKey": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=",
+      "allowedIps": [
+        "10.8.0.31/32",
+        "10.31.0.0/24"
+      ],
+      "hasPresharedKey": false
+    }
+  ],
+  "flows": [
+    {
+      "action": "deny",
+      "family": 4,
+      "src": "10.8.0.17",
+      "dst": "10.30.0.5",
+      "proto": "tcp",
+      "ports": [
+        3389
+      ],
+      "comment": "islandr:protected-port reason=web-only peer=anna-laptop resource=server-1"
+    },
+    {
+      "action": "allow",
+      "family": 4,
+      "src": "10.31.0.0/24",
+      "dst": "10.30.0.5",
+      "proto": "tcp",
+      "ports": [
+        22,
+        "8000-8010"
+      ],
+      "comment": "islandr:role=(site-direct) peer=warehouse user=(site) resource=server-1"
+    },
+    {
+      "action": "allow",
+      "family": 4,
+      "src": "10.8.0.17",
+      "dst": "10.30.0.5",
+      "proto": "tcp",
+      "comment": "islandr:role=workshop-admins peer=anna-laptop user=Anna resource=server-1"
+    },
+    {
+      "action": "allow",
+      "family": 6,
+      "src": "fd11::17",
+      "dst": "fd30::5",
+      "proto": "udp",
+      "comment": "islandr:role=(direct) peer=anna-laptop user=Anna resource=server-1-v6"
+    },
+    {
+      "action": "deny",
+      "family": 4,
+      "src": "10.8.0.20",
+      "dst": "10.30.0.5",
+      "proto": "tcp",
+      "ports": [
+        3389
+      ],
+      "comment": "islandr:reservation-required role=network peer=bob-phone user=Bob resource=server-1"
+    },
+    {
+      "action": "allow",
+      "family": 4,
+      "src": "10.31.0.0/24",
+      "dst": "10.30.0.5",
+      "proto": "icmp",
+      "comment": "islandr:peer=warehouse resource=server-1 ping"
+    },
+    {
+      "action": "allow",
+      "family": 4,
+      "src": "10.8.0.17",
+      "dst": "10.30.0.5",
+      "proto": "icmp",
+      "comment": "islandr:peer=anna-laptop resource=server-1 ping"
+    },
+    {
+      "action": "allow",
+      "family": 4,
+      "src": "10.8.0.20",
+      "dst": "10.30.0.0/24",
+      "proto": "any",
+      "comment": "islandr:role=network peer=bob-phone user=Bob network=workshop"
+    },
+    {
+      "action": "allow",
+      "family": 6,
+      "src": "fd11::17",
+      "dst": "fd30::5",
+      "proto": "icmp",
+      "comment": "islandr:peer=anna-laptop resource=server-1-v6 ping"
+    }
+  ]
+}

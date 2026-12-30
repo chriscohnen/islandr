@@ -502,16 +502,18 @@ public class AclResolutionService {
                         (String) r[5], (String) r[6], (String) r[7], (String) r[8], (String) r[9]))
                 .toList();
 
+        var hub = de.chriscohnen.islandr.settings.Settings.<de.chriscohnen.islandr.settings.Settings>findById(
+                de.chriscohnen.islandr.settings.Settings.SINGLETON_ID);
+        String hubIp4 = hub == null ? null : hub.hubIp4(), hubIp6 = hub == null ? null : hub.hubIp6();
+
         // Only resources are a hard requirement for any edge to exist — site-direct
         // grants don't need a single User row, so an empty userNodes list alone
         // must not suppress them (the role/type/user-direct blocks below degrade
         // to zero edges gracefully on their own when there are no users).
-        String[] hubIps = hubIps();
-
         boolean anyNetworkGrants = RoleNetworkGrant.count() > 0;
         if (resourceNodes.isEmpty() && !anyNetworkGrants) {
             return new AtlasDto.Graph(userNodes, resourceNodes, List.of(), roleOptions, siteNodes,
-                    hubIps[0], hubIps[1], edgeHubNodes);
+                    hubIp4, hubIp6, edgeHubNodes);
         }
 
         List<AtlasDto.Edge> edges = new ArrayList<>();
@@ -602,30 +604,7 @@ public class AclResolutionService {
         }
 
         return new AtlasDto.Graph(userNodes, resourceNodes, edges, roleOptions, siteNodes,
-                hubIps[0], hubIps[1], edgeHubNodes);
-    }
-
-    /**
-     * The Hub's own tunnel address(es) — network+1 of wgSubnet/wgSubnet6, the same
-     * "server address" convention {@link de.chriscohnen.islandr.settings.Settings#effectiveClientDns()}
-     * already relies on. Returns {@code [ip4, ip6]}; either slot is null if the
-     * corresponding subnet is unset or fails to parse (IPv6 is optional; an
-     * unparseable wgSubnet shouldn't be possible — it's {@code @ValidCidr}-enforced
-     * on save — but the Atlas graph must never fail to load over it).
-     */
-    private String[] hubIps() {
-        de.chriscohnen.islandr.settings.Settings s =
-                de.chriscohnen.islandr.settings.Settings.findById(de.chriscohnen.islandr.settings.Settings.SINGLETON_ID);
-        String ip4 = null, ip6 = null;
-        try {
-            ip4 = de.chriscohnen.islandr.peer.IpSubnet.parse(s.wgSubnet).networkAddress();
-        } catch (RuntimeException ignored) { /* graph must load regardless */ }
-        if (s.wgSubnet6 != null && !s.wgSubnet6.isBlank()) {
-            try {
-                ip6 = de.chriscohnen.islandr.peer.IpSubnet.parse(s.wgSubnet6).networkAddress();
-            } catch (RuntimeException ignored) { /* IPv6 is optional anyway */ }
-        }
-        return new String[] { ip4, ip6 };
+                hubIp4, hubIp6, edgeHubNodes);
     }
 
     /**

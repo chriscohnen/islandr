@@ -790,10 +790,10 @@ class ConfigImportRoundTripTest {
     // -- envelope format version --------------------------------------------
 
     @Test
-    void export_stampsTheCurrentFormatVersionAndTheWritingBuild() {
+    void export_stampsItsFormatVersionAndTheWritingBuild() {
         ConfigExportDto.Export export =
                 QuarkusTransaction.requiringNew().call(() -> configService.export(false));
-        assertThat(export.version()).isEqualTo(String.valueOf(ConfigExportDto.CURRENT_VERSION));
+        assertThat(export.version()).as("4 is for the backup file, which is encrypted as a whole").isEqualTo("3");
         assertThat(export.appVersion())
                 .as("informational, but must not be blank — it is what a support question quotes")
                 .isNotBlank();

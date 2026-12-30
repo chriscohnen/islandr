@@ -28,10 +28,11 @@ public class Peer extends PanacheEntityBase {
     @Column(name = "public_key", nullable = false, length = 44, unique = true)
     public String publicKey;
 
-    @Column(name = "assigned_ip", nullable = false, length = 45, unique = true)
+    /** null = the peer has an IPv6 address only. At least one of the two is set (BR-048). */
+    @Column(name = "assigned_ip", length = 45, unique = true)
     public String assignedIp;
 
-    /** Optional IPv6 address for dual-stack peers. null = IPv4-only peer. */
+    /** null = the peer has an IPv4 address only. */
     @Column(name = "assigned_ip6", length = 45, unique = true)
     public String assignedIpv6;
 
@@ -110,15 +111,16 @@ public class Peer extends PanacheEntityBase {
      * Which hub this peer dials in at (ADR-I-0003). {@code null} = the central
      * hub; a value names an {@link de.chriscohnen.islandr.acl.EdgeHub}.
      *
-     * <p>Set when the peer is created and <b>not changed afterwards</b>: the
-     * assignment decides which routing domain this peer's address lives in,
-     * and moving it would leave both hubs holding state about the same
-     * address. Someone who needs to dial in at a second hub gets a second
-     * peer — own keypair, own address, own configuration.
+     * <p>Set when the peer is created. The one later change is a move from the
+     * central hub to an edge ({@code PeerService.moveToHub}), because there the
+     * hub can take the key off its own interface. Every other change would
+     * leave two hubs holding state about the same address. Someone who needs
+     * to dial in at a second hub gets a second peer — own keypair, own
+     * address, own configuration.
      *
-     * <p>Only ever set for client peers. A site gateway peer is the far end of
-     * a site-to-site link to the hub it dials; assigning one to an edge would
-     * claim the edge renders site-to-site rules, which it does not.
+     * <p>For a site gateway this also says where the networks behind it are
+     * (BR-045): {@code Site.edgeHubId} follows it, on a move and whenever a
+     * network names this peer as its gateway.
      *
      * <p>Not to be confused with
      * {@code AclResolutionService.reachableEdgeHubIdsForPeer}, which answers a
@@ -251,6 +253,11 @@ public class Peer extends PanacheEntityBase {
      * away from every peer that merely holds a grant behind an edge.
      */
     public static final String ON_THIS_HUB = "enabled = ?1 and edgeHubId is null";
+
+    /** The address to show or probe when only one is asked for: IPv4 if there is one. */
+    public String primaryAddress() {
+        return assignedIp != null ? assignedIp : assignedIpv6;
+    }
 
     public static Peer createNew(String userId, String name, String publicKey, String assignedIp) {
         Peer p = new Peer();

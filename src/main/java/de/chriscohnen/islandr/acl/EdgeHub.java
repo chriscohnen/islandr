@@ -110,8 +110,8 @@ public class EdgeHub extends PanacheEntityBase {
 
     /**
      * edge-online-status: how long after its last report an edge hub still counts as online.
-     * Two minutes is four polls at the agent's default of 30 s; one lost poll does not flip it.
-     * One constant, so a setting (or three times the agent's own interval) can replace it later.
+     * Two minutes is four reports at one every 30 s; a lost one does not flip it.
+     * One constant, so a setting (or three times the edge's own interval) can replace it later.
      */
     public static final java.time.Duration ONLINE_WINDOW = java.time.Duration.ofMinutes(2);
 

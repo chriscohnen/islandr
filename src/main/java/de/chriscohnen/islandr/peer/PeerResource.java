@@ -2,6 +2,7 @@ package de.chriscohnen.islandr.peer;
 
 import de.chriscohnen.islandr.acl.AclResolutionService;
 import de.chriscohnen.islandr.acl.EdgeHub;
+import de.chriscohnen.islandr.acl.Site;
 import de.chriscohnen.islandr.audit.AuditService;
 import de.chriscohnen.islandr.auth.Auth;
 import de.chriscohnen.islandr.auth.AuthContext;
@@ -64,9 +65,7 @@ public class PeerResource {
         }
         PeerDto.CreateResponse out = peers.createForUser(null, body);
         audit.logCreate(a.principal(), "peer.create", "Peer:" + out.peer().name() + " (" + out.peer().id() + ")",
-                Map.of("name", out.peer().name(), "assignedIp", out.peer().assignedIp(),
-                        "type", "site", "siteAllowedCidrs", out.peer().siteAllowedCidrs() == null ? "" : out.peer().siteAllowedCidrs(),
-                        "publicKey", out.peer().publicKey()));
+                createdDetail(out.peer()));
         rulesets.recomputeFromHook();
         return jakarta.ws.rs.core.Response
                 .created(java.net.URI.create("/api/v1/peers/" + out.peer().id()))
@@ -117,6 +116,7 @@ public class PeerResource {
                     m.put("id",         p != null ? p.id         : null);
                     m.put("name",       p != null ? p.name       : null);
                     m.put("assignedIp", p != null ? p.assignedIp : null);
+                    m.put("assignedIpv6", p != null ? p.assignedIpv6 : null);
                     m.put("type",       p != null ? p.type       : null);
                     // userId: which User owns this peer, null for site peers — lets the
                     // Atlas view (ADR-0025) tell which "mobile/roaming" user node is
@@ -279,15 +279,18 @@ public class PeerResource {
         AuthContext a = Auth.requireAdmin(ctx);
         Peer before = Peer.findById(id);
         Map<String, Object> beforeMap = before == null ? null : peerMutableSnapshot(before);
+        String hubBefore = before == null ? null : before.edgeHubId;
         PeerDto.CreateResponse out = peers.update(id, body);
         Map<String, Object> afterMap = new LinkedHashMap<>();
         afterMap.put("name", out.peer().name());
         afterMap.put("assignedIp", out.peer().assignedIp());
+        afterMap.put("assignedIpv6", out.peer().assignedIpv6());
         afterMap.put("siteAllowedCidrs", out.peer().siteAllowedCidrs() == null ? "" : out.peer().siteAllowedCidrs());
         // Reassigning the owner changes what the peer may reach, so the audit
         // trail has to show it — not just the name and address.
         afterMap.put("userId", out.peer().userId() == null ? "" : out.peer().userId());
         audit.logUpdate(a.principal(), "peer.update", "Peer:" + out.peer().name() + " (" + id + ")", beforeMap, afterMap);
+        if (!java.util.Objects.equals(hubBefore, out.peer().edgeHubId())) auditHubMove(a, hubBefore, out.peer());
         rulesets.recomputeFromHook();
         return out;
     }
@@ -339,13 +342,21 @@ public class PeerResource {
         Peer before = Peer.findById(id);
         String from = before == null ? null : before.edgeHubId;
         PeerDto.Response out = peers.moveToHub(id, body == null ? null : body.edgeHubId());
-        audit.logUpdate(a.principal(), "peer.hub_move",
-                "Peer:" + out.name() + " (" + id + ")",
-                Map.of("edgeHubId", from == null ? "" : from),
-                Map.of("edgeHubId", out.edgeHubId() == null ? "" : out.edgeHubId()));
+        auditHubMove(a, from, out);
         // The peer leaves the hub's ruleset with the move (edge-drift-exclusion).
         rulesets.recomputeFromHook();
         return out;
+    }
+
+    /** The same entry whichever way the move was made; a gateway's networks moved with it (BR-045). */
+    private void auditHubMove(AuthContext a, String from, PeerDto.Response peer) {
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("edgeHubId", peer.edgeHubId() == null ? "" : peer.edgeHubId());
+        List<String> networks = Site.<Site>list("gatewayPeerId = ?1 order by name", peer.id()).stream()
+                .map(s -> s.name).toList();
+        if (!networks.isEmpty()) after.put("networks", String.join(", ", networks));
+        audit.logUpdate(a.principal(), "peer.hub_move", "Peer:" + peer.name() + " (" + peer.id() + ")",
+                Map.of("edgeHubId", from == null ? "" : from), after);
     }
 
     @POST
@@ -381,9 +392,7 @@ public class PeerResource {
         AuthContext a = Auth.requireAdmin(ctx);
         PeerDto.Response p = peers.setEnabled(id, body.enabled());
         String action = body.enabled() ? "peer.enable" : "peer.disable";
-        Map<String, Object> detail = new LinkedHashMap<>();
-        detail.put("name", p.name());
-        detail.put("assignedIp", p.assignedIp());
+        Map<String, Object> detail = PeerAudit.detail(p);
         // reason is optional, admin-supplied context (e.g. "leave cover") —
         // audit-log-only, never persisted on the peer itself (#47).
         if (body.reason() != null && !body.reason().isBlank()) detail.put("reason", body.reason());
@@ -484,7 +493,7 @@ public class PeerResource {
         AuthContext a = Auth.requireAdmin(ctx);
         Peer peer = requirePeer(id);
         return diag.ping("peer:" + id, a.principal(), "Peer:" + peer.name + " (" + id + ")",
-                id, peer.name, peer.assignedIp, diagnosticsPath(peer));
+                id, peer.name, peer.primaryAddress(), diagnosticsPath(peer));
     }
 
     @POST
@@ -494,7 +503,7 @@ public class PeerResource {
         AuthContext a = Auth.requireAdmin(ctx);
         Peer peer = requirePeer(id);
         return diag.tracepath("peer:" + id, a.principal(), "Peer:" + peer.name + " (" + id + ")",
-                id, peer.name, peer.assignedIp, diagnosticsPath(peer));
+                id, peer.name, peer.primaryAddress(), diagnosticsPath(peer));
     }
 
     @POST
@@ -504,14 +513,14 @@ public class PeerResource {
         AuthContext a = Auth.requireAdmin(ctx);
         Peer peer = requirePeer(id);
         return diag.mtr("peer:" + id, a.principal(), "Peer:" + peer.name + " (" + id + ")",
-                id, peer.name, peer.assignedIp, diagnosticsPath(peer));
+                id, peer.name, peer.primaryAddress(), diagnosticsPath(peer));
     }
 
     /** hub → the peer itself — no further hop, since the peer *is* the probe target here. */
     private static List<NetworkDiagnosticsDto.PathHop> diagnosticsPath(Peer peer) {
         return List.of(
                 new NetworkDiagnosticsDto.PathHop("hub", null, "Hub", null),
-                new NetworkDiagnosticsDto.PathHop("peer", peer.id, peer.name, peer.assignedIp));
+                new NetworkDiagnosticsDto.PathHop("peer", peer.id, peer.name, peer.primaryAddress()));
     }
 
     private Peer requirePeer(String id) {
@@ -520,12 +529,22 @@ public class PeerResource {
         return p;
     }
 
+    /** What the audit log says about a peer that was just created. */
+    static Map<String, Object> createdDetail(PeerDto.Response p) {
+        Map<String, Object> m = PeerAudit.detail(p);
+        m.put("type", p.type());
+        m.put("siteAllowedCidrs", p.siteAllowedCidrs() == null ? "" : p.siteAllowedCidrs());
+        m.put("publicKey", p.publicKey());
+        return m;
+    }
+
     /** Full snapshot for create/delete audit — captures every relevant field. */
     static Map<String, Object> peerSnapshot(Peer p) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("name", p.name);
         m.put("userId", p.userId);
         m.put("assignedIp", p.assignedIp);
+        m.put("assignedIpv6", p.assignedIpv6);
         m.put("type", p.type);
         m.put("siteAllowedCidrs", p.siteAllowedCidrs == null ? "" : p.siteAllowedCidrs);
         m.put("enabled", p.enabled);
@@ -539,6 +558,7 @@ public class PeerResource {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("name", p.name);
         m.put("assignedIp", p.assignedIp);
+        m.put("assignedIpv6", p.assignedIpv6);
         m.put("siteAllowedCidrs", p.siteAllowedCidrs == null ? "" : p.siteAllowedCidrs);
         m.put("userId", p.userId == null ? "" : p.userId);
         return m;

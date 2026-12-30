@@ -185,6 +185,8 @@ public final class DashboardDto {
             // the tunnel is alive.
             String type,
             String assignedIp,
+            // The only address of a peer that has no IPv4 (BR-048).
+            String assignedIpv6,
             Instant lastSeenAt,
             // topology-peer-detail-levels: device category (laptop | desktop |
             // mobile | tablet | server | other | null) for tier 1/2's icon —
@@ -196,8 +198,9 @@ public final class DashboardDto {
             // it's not gated by peer-dns-name-gated-by-self-share the way a
             // real DNS query is.
             String dnsFqdn,
-            // "CONNECTED" | "STALE" (PeerConnectionStatus) — never
-            // "DISCONNECTED", those aren't shipped in this list at all.
+            // "CONNECTED" | "STALE" (PeerConnectionStatus) for the admin, whose
+            // list leaves disconnected peers out. "CONNECTED" | "DISCONNECTED"
+            // in the portal, where every own device is listed.
             String connectionStatus,
             // peer-roadwarrior-badge: surfaced in the peer hover tooltip,
             // same as the admin peers list and My access.
@@ -277,6 +280,8 @@ public final class DashboardDto {
             // The UI renders a dash; the API does not invent a label.
             String userName,
             String assignedIp,
+            // The only address of a peer that has no IPv4 (BR-048).
+            String assignedIpv6,
             boolean enabled,
             Instant lastSeenAt,
             // "CONNECTED" | "STALE" | "DISCONNECTED", same source as the Peers

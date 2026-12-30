@@ -4,6 +4,7 @@ import de.chriscohnen.islandr.auth.Auth;
 import de.chriscohnen.islandr.auth.AuthContext;
 import de.chriscohnen.islandr.dashboard.DashboardDto;
 import de.chriscohnen.islandr.peer.Peer;
+import de.chriscohnen.islandr.peer.PeerConnectionStatus;
 import de.chriscohnen.islandr.settings.SettingsService;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -26,6 +27,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Returns all resources the authenticated user has access to, with only
@@ -119,17 +121,50 @@ public class MyAccessResource {
                         r.grantedPorts().size()))
                 .toList();
 
+        List<Peer> devices = ownDevices(userIdOf(ctx, userIdParam));
+        Instant now = Instant.now();
+        List<DashboardDto.TopologyLivePeer> topoDevices = devices.stream()
+                .map(p -> new DashboardDto.TopologyLivePeer(
+                        p.id, p.name, p.type,
+                        null, null, // the addresses — the device list has them; here the line says "connected" or not
+                        p.lastSeenAt, p.deviceType,
+                        null, // dnsFqdn — ditto
+                        portalStatus(p, now).name(),
+                        p.isRoadwarrior, p.edgeHubId))
+                .toList();
+
+        // Only the edge hubs these networks hang from or these devices dial: a location behind
+        // which the user has nothing is as absent as a network without a grant.
+        Set<String> edgeHubIds = Stream.concat(
+                        sites.stream().map(s -> s.edgeHubId), devices.stream().map(p -> p.edgeHubId))
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
         List<DashboardDto.TopologyHub> topoEdgeHubs = EdgeHub.<EdgeHub>listAll().stream()
+                .filter(e -> edgeHubIds.contains(e.id))
                 .map(e -> new DashboardDto.TopologyHub(e.id, e.name, e.enabled, e.lat, e.lng, null))
                 .toList();
 
         return new DashboardDto.Topology(
-                topoSites, topoResources, List.of(), new DashboardDto.PeerStatusCounts(0, 0, 0), 0,
+                topoSites, topoResources, topoDevices,
+                null, // peerStatusCounts — sizes the admin's detail tiers; a handful of devices needs none
+                0,
                 null, // hubEndpoint — Admin-technical, and the portal hub node is decorative only
                 settings.get().hubLocationLabel,
                 settings.get().hubLat,
                 settings.get().hubLon,
                 topoEdgeHubs);
+    }
+
+    /** What "My access" lists and what can connect at all: not switched off, not removed by its owner. */
+    private static List<Peer> ownDevices(String userId) {
+        return userId == null ? List.of() : Peer.list(
+                "userId = ?1 and type = 'client' and enabled = true and deletionRequestedAt is null order by name", userId);
+    }
+
+    /** Two states for the owner of a device. "Stale" is the admin's word for a tunnel that went quiet. */
+    private static PeerConnectionStatus portalStatus(Peer p, Instant now) {
+        return PeerConnectionStatus.of(p.lastSeenAt, now) == PeerConnectionStatus.CONNECTED
+                ? PeerConnectionStatus.CONNECTED : PeerConnectionStatus.DISCONNECTED;
     }
 
     /** No automatic background poll (deliberate, see TASK.md) — a probe
@@ -176,20 +211,20 @@ public class MyAccessResource {
     private List<ResourceDto.MyAccessResource> resolveResources(
             ContainerRequestContext ctx,
             String userIdParam) {
+        String userId = userIdOf(ctx, userIdParam);
+        return userId == null ? List.of() : resolution.resolveMyAccess(userId);
+    }
 
+    /**
+     * Whose view this is. Admins may request it for any user to preview what they see, everybody
+     * else only sees their own. Null for the local ENV admin, who has no user record.
+     */
+    private static String userIdOf(ContainerRequestContext ctx, String userIdParam) {
         AuthContext a = Auth.require(ctx);
-
-        // Admins may request the view for any user to preview what they see.
-        // Non-admins can only see their own resources.
-        String userId;
         if (userIdParam != null && !userIdParam.isBlank()) {
             Auth.requireAdmin(ctx);
-            userId = userIdParam;
-        } else {
-            if (a.userId() == null) return List.of();  // local ENV admin has no userId
-            userId = a.userId();
+            return userIdParam;
         }
-
-        return resolution.resolveMyAccess(userId);
+        return a.userId();
     }
 }

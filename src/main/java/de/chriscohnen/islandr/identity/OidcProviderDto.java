@@ -28,7 +28,8 @@ public final class OidcProviderDto {
             Instant lastSyncAt,
             String lastSyncStatus,
             String lastSyncMessage,
-            int lastSyncDisabled
+            int lastSyncDisabled,
+            int lastSyncNotFound
     ) {
         public static Response from(OidcProvider p) {
             return new Response(
@@ -46,7 +47,8 @@ public final class OidcProviderDto {
                     p.lastSyncAt,
                     p.lastSyncStatus,
                     p.lastSyncMessage,
-                    p.lastSyncDisabled
+                    p.lastSyncDisabled,
+                    p.lastSyncNotFound
             );
         }
     }
@@ -66,7 +68,7 @@ public final class OidcProviderDto {
             @Pattern(regexp = "^$|^([a-zA-Z0-9.-]+\\.[a-zA-Z]{2,})(\\s*,\\s*[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,})*$",
                     message = "allowedDomains must be a comma-separated list of domains (e.g. firma.de,example.com)")
             String allowedDomains,
-            // Microsoft only; null leaves the setting alone.
+            // null leaves the setting alone.
             Boolean syncAccountStatus,
             @jakarta.validation.constraints.Min(5) @jakarta.validation.constraints.Max(60) Integer syncIntervalMinutes
     ) {

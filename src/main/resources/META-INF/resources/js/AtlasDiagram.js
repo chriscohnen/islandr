@@ -1249,7 +1249,7 @@ export default defineComponent({
               {{ connectedGatewayPeerIdSet.has(hoveredNode.peerId) ? t('atlas.tooltip_connected') : t('atlas.tooltip_disconnected') }}
             </div>
             <div v-if="gatewayPeerLiveById[hoveredNode.peerId]" style="display: grid; grid-template-columns: auto auto; gap: 2px var(--space-3)">
-              <span class="muted">{{ t('atlas.tooltip_ip') }}</span><span class="mono">{{ gatewayPeerLiveById[hoveredNode.peerId].assignedIp || '—' }}</span>
+              <span class="muted">{{ t('atlas.tooltip_ip') }}</span><span class="mono">{{ gatewayPeerLiveById[hoveredNode.peerId].assignedIp || gatewayPeerLiveById[hoveredNode.peerId].assignedIpv6 || '—' }}</span>
             </div>
           </template>
         </div>
@@ -1263,7 +1263,7 @@ export default defineComponent({
           </div>
           <div v-if="connectedPeersFor(hoveredNode.id).length > 0" style="display: grid; grid-template-columns: auto auto; gap: 2px var(--space-3)">
             <template v-for="peer in connectedPeersFor(hoveredNode.id)" :key="peer.id">
-              <span class="muted">{{ peer.name || peer.id }}</span><span class="mono">{{ peer.assignedIp || '—' }}</span>
+              <span class="muted">{{ peer.name || peer.id }}</span><span class="mono">{{ peer.assignedIp || peer.assignedIpv6 || '—' }}</span>
             </template>
           </div>
         </div>

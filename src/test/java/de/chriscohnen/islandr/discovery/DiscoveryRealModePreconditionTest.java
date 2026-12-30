@@ -1,5 +1,6 @@
 package de.chriscohnen.islandr.discovery;
 
+import de.chriscohnen.islandr.acl.EdgeHub;
 import de.chriscohnen.islandr.acl.Site;
 import de.chriscohnen.islandr.auth.AdminSessionExtension;
 import de.chriscohnen.islandr.peer.Peer;
@@ -60,6 +61,30 @@ class DiscoveryRealModePreconditionTest {
         given().contentType("application/json")
                 .when().post("/api/v1/sites/" + siteId + "/discovery/scan")
                 .then().statusCode(409);
+    }
+
+    /** A gateway at an edge hub is connected, but not to this hub: nothing here leads to its network. */
+    @Test
+    void realScan_gatewayDialsAnEdge_returns409_evenWithAFreshHandshake() {
+        String siteId = createSite("disco-edge", "10.94.2.0/29");
+        attachStaleGateway(siteId, "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD=", "10.94.2.2");
+        QuarkusTransaction.requiringNew().run(() -> {
+            EdgeHub edge = EdgeHub.createNew("disco-edge", 1.0, 1.0, null);
+            edge.persist();
+            Peer gw = Peer.findById(Site.<Site>findById(siteId).gatewayPeerId);
+            gw.edgeHubId = edge.id;
+            gw.lastSeenAt = Instant.now();
+        });
+
+        given().contentType("application/json")
+                .when().post("/api/v1/sites/" + siteId + "/discovery/scan")
+                .then().statusCode(409).body(org.hamcrest.Matchers.containsString("edge hub"));
+
+        QuarkusTransaction.requiringNew().run(() -> {
+            Site.deleteById(siteId);
+            Peer.delete("publicKey like 'DDDDDDDD%'");
+            EdgeHub.delete("name", "disco-edge");
+        });
     }
 
     /** force=true is the deliberate escape hatch for an admin pre-configuring a site

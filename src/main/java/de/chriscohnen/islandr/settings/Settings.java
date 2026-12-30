@@ -23,11 +23,12 @@ public class Settings extends PanacheEntityBase {
     @Column(name = "id", nullable = false)
     public int id = SINGLETON_ID;
 
-    @Column(name = "wg_subnet", nullable = false, length = 50)
+    /** The tunnel's IPv4 subnet; null on a hub whose tunnel carries IPv6 only. One of the two
+     *  subnets is always set (BR-049, checked on save and on import). */
+    @Column(name = "wg_subnet", length = 50)
     public String wgSubnet;
 
-    /** Optional IPv6 ULA subnet for dual-stack WireGuard peers (e.g. {@code fd11::/64}).
-     *  null = IPv4-only deployment. */
+    /** The tunnel's IPv6 subnet (e.g. {@code fd11::/64}); null on a hub that carries IPv4 only. */
     @Column(name = "wg_subnet6", length = 50)
     public String wgSubnet6;
 
@@ -416,21 +417,52 @@ public class Settings extends PanacheEntityBase {
      *  clients, so it stays admin-opt-in via {@code wgClientDns} (as it
      *  always was), never auto-added here. */
     public String effectiveClientDns() {
+        return effectiveClientDns(true, true);
+    }
+
+    /** The same line for one device. Without an IPv4 address it cannot reach the hub's IPv4 one, so
+     *  it is given the IPv6 one, also where an admin typed the IPv4 one into the field (BR-050). */
+    public String effectiveClientDns(boolean deviceHasIpv4, boolean deviceHasIpv6) {
         if (!dnsResolverEnabled) return wgClientDns;
-        String hubIp;
-        try {
-            hubIp = de.chriscohnen.islandr.peer.IpSubnet.parse(wgSubnet).networkAddress();
-        } catch (RuntimeException e) {
-            // Unparseable wgSubnet shouldn't be possible (it's @ValidCidr-enforced
-            // on save) but conf generation must never throw over it — fall back.
-            return wgClientDns;
-        }
+        String hub4 = hubIp4(), hub6 = hubIp6();
+        // No usable subnet shouldn't be possible (it's validated on save) but conf
+        // generation must never throw over it — fall back to the field.
+        String hubIp = deviceHasIpv4 && hub4 != null ? hub4 : deviceHasIpv6 ? hub6 : null;
+        if (hubIp == null) return wgClientDns;
         if (wgClientDns == null || wgClientDns.isBlank()) return hubIp;
-        // An admin who already typed the hub's address into the DNS field (as the split-tunnel hint
-        // asks them to) must not get it twice: "10.8.0.1, 10.8.0.1, corp.example".
-        for (String token : wgClientDns.split("[,\\s]+")) {
-            if (token.equals(hubIp)) return wgClientDns;
+        String[] typed = wgClientDns.trim().split("[,\\s]+");
+        if (hubIp.equals(hub4)) {
+            // An admin who already typed the hub's address into the DNS field (as the split-tunnel hint
+            // asks them to) must not get it twice: "10.8.0.1, 10.8.0.1, corp.example".
+            return java.util.Arrays.asList(typed).contains(hubIp) ? wgClientDns : hubIp + ", " + wgClientDns;
         }
-        return hubIp + ", " + wgClientDns;
+        return java.util.stream.Stream.concat(java.util.stream.Stream.of(hubIp),
+                        java.util.Arrays.stream(typed).filter(x -> !x.equals(hub4)
+                                && !hubIp.equals(de.chriscohnen.islandr.peer.IpSubnet.canonicalAddress(x))))
+                .collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    /** The subnets the tunnel carries, IPv4 first; at least one (BR-049). */
+    public java.util.List<String> tunnelSubnets() {
+        return java.util.stream.Stream.of(wgSubnet, wgSubnet6).filter(x -> x != null && !x.isBlank()).toList();
+    }
+
+    /** The hub's own IPv4 address in the tunnel (network + 1); null when it has no IPv4 subnet. */
+    public String hubIp4() {
+        return hubIp(wgSubnet);
+    }
+
+    /** The hub's own IPv6 address in the tunnel (network + 1); null when it has no IPv6 subnet. */
+    public String hubIp6() {
+        return hubIp(wgSubnet6);
+    }
+
+    private static String hubIp(String subnet) {
+        if (subnet == null || subnet.isBlank()) return null;
+        try {
+            return de.chriscohnen.islandr.peer.IpSubnet.parse(subnet).networkAddress();
+        } catch (RuntimeException e) {
+            return null; // validated on save; a page or a configuration must not fail over it
+        }
     }
 }

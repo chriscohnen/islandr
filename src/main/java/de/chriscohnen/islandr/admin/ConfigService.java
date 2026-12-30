@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 
 @ApplicationScoped
 public class ConfigService {
@@ -50,6 +51,17 @@ public class ConfigService {
 
     /** @param includePresharedKeys kept apart from the rest: without them every device's configuration stops working after a restore */
     public ConfigExportDto.Export export(boolean includePrivateKeys, boolean includePresharedKeys) {
+        return export(ConfigExportDto.EXPORT_VERSION, includePrivateKeys, includePresharedKeys,
+                configTables.dump(includePrivateKeys, includePresharedKeys));
+    }
+
+    /** Everything, for a file that is encrypted as a whole and may be restored on another server (BR-055). */
+    public ConfigExportDto.Export exportForBackup() {
+        return export(ConfigExportDto.BACKUP_VERSION, true, true, configTables.dumpForEncryptedFile());
+    }
+
+    private ConfigExportDto.Export export(int version, boolean includePrivateKeys, boolean includePresharedKeys,
+                                          Map<String, List<Map<String, Object>>> tables) {
         Settings s = Settings.findById(Settings.SINGLETON_ID);
 
         var settings = new ConfigExportDto.SettingsSnapshot(
@@ -213,14 +225,14 @@ public class ConfigService {
                 .toList();
 
         return new ConfigExportDto.Export(
-                String.valueOf(ConfigExportDto.CURRENT_VERSION), Instant.now(), appVersion,
+                String.valueOf(version), Instant.now(), appVersion,
                 includePrivateKeys,
                 settings, providers, users, roles, memberships, peers,
                 sites, resources, ports, portGroups, portGroupMembers,
                 grants, grantPortLinks, typeGrants, userGrants, userGrantPortLinks,
                 siteGrants, siteGrantPortLinks, peerSchedules,
                 customProviders, apiKeys, networkGrants,
-                configTables.dump(includePrivateKeys, includePresharedKeys));
+                tables);
     }
 
     /**
@@ -269,6 +281,11 @@ public class ConfigService {
         for (Peer peer : Peer.<Peer>listAll()) before.add(peer.publicKey);
 
         ConfigExportDto.ImportResult result = importRows(p);
+        // BR-049, checked here because the file goes past SettingsService. Refusing rolls everything back.
+        if (Settings.<Settings>findById(Settings.SINGLETON_ID).tunnelSubnets().isEmpty()) {
+            throw new BadRequestException("the settings in the file name no tunnel subnet, neither IPv4 nor IPv6; "
+                    + "nothing was imported");
+        }
 
         applyAfterImport(before);
         return result;
@@ -311,10 +328,10 @@ public class ConfigService {
         // Format version 3 carries every table whole; the hand-written path
         // below only exists to read the older files, which know 1.1.0's columns.
         if (p.tables() != null) {
-            configTables.restore(p.tables());
+            Map<String, Integer> unreadable = configTables.restore(p.tables());
             return new ConfigExportDto.ImportResult(
                     rows(p, "users"), rows(p, "roles"), rows(p, "peers"), rows(p, "sites"),
-                    rows(p, "resources"), rows(p, "port_groups"), rows(p, "role_resource_grants"));
+                    rows(p, "resources"), rows(p, "port_groups"), rows(p, "role_resource_grants"), unreadable);
         }
 
         // --- Tear-down in FK order -------------------------------------------
@@ -751,7 +768,8 @@ public class ConfigService {
                 safe(p.sites()).size(),
                 safe(p.resources()).size(),
                 safe(p.portGroups()).size(),
-                safe(p.roleResourceGrants()).size());
+                safe(p.roleResourceGrants()).size(),
+                Map.of());
     }
 
     /**

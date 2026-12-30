@@ -27,6 +27,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -42,6 +43,7 @@ public class ResourceResource {
     @Inject ResourceService resources;
     @Inject PortGroupService portGroups;
     @Inject AuditService audit;
+    @Inject DeletionAudit deletions;
     @Inject RulesetService rulesets;
     @Inject NetworkDiagnosticsService diag;
 
@@ -102,10 +104,7 @@ public class ResourceResource {
     public Response delete(@Context ContainerRequestContext ctx, @PathParam("id") String id) {
         AuthContext a = Auth.requireAdmin(ctx);
         Resource before = resources.get(id);
-        Map<String, Object> beforeMap = Map.of(
-                "siteId", before.siteId, "name", before.name, "ip", before.ip);
-        resources.delete(id);
-        audit.logDelete(a.principal(), "resource.delete", "Resource:" + before.name + " (" + id + ")", beforeMap);
+        deleteAudited(before, a.principal());
         rulesets.recomputeFromHook();
         return Response.noContent().build();
     }
@@ -125,16 +124,23 @@ public class ResourceResource {
             for (String id : body.ids()) {
                 Resource before = Resource.findById(id);
                 if (before == null) continue;
-                Map<String, Object> beforeMap = Map.of(
-                        "siteId", before.siteId, "name", before.name, "ip", before.ip);
-                resources.delete(id);
-                audit.logDelete(a.principal(), "resource.delete",
-                        "Resource:" + before.name + " (" + id + ")", beforeMap);
+                deleteAudited(before, a.principal());
                 deleted++;
             }
         }
         if (deleted > 0) rulesets.recomputeFromHook();
         return new ResourceDto.BulkDeleteResult(deleted);
+    }
+
+    private void deleteAudited(Resource before, String actor) {
+        Map<String, Object> beforeMap = new LinkedHashMap<>();
+        beforeMap.put("siteId", before.siteId);
+        beforeMap.put("name", before.name);
+        beforeMap.put("ip", before.ip);
+        beforeMap.putAll(deletions.ofResource(before.id));
+        resources.delete(before.id);
+        audit.logDelete(actor, "resource.delete",
+                "Resource:" + before.name + " (" + before.id + ")", beforeMap);
     }
 
     @POST

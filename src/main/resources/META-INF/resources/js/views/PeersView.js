@@ -294,10 +294,10 @@ export default defineComponent({
         // peers does not silently flatten the branch offices into clients.
         this.importCandidates = candidates.map(c => ({
           ...c,
-          // Only what can actually be imported starts selected — an IPv6-only
-          // peer is listed but never offered (see importable in the DTO).
+          // Only what can actually be imported starts selected; the rest is
+          // listed with the reason (see blockedReason in the DTO).
           selected: c.importable,
-          name: c.assignedIp || c.publicKey.slice(0, 8),
+          name: (c.ipv4Importable && c.assignedIp) || c.assignedIpv6 || c.publicKey.slice(0, 8),
           type: c.siteAllowedCidrs ? "site" : "client",
           siteAllowedCidrs: c.siteAllowedCidrs || "",
           userId: c.siteAllowedCidrs ? "" : (this.users[0]?.id || ""),
@@ -337,13 +337,17 @@ export default defineComponent({
           body: JSON.stringify({ peers: toImport.map(c => ({
             publicKey: c.publicKey,
             name: c.name,
-            assignedIp: c.assignedIp,
+            assignedIp: c.ipv4Importable ? c.assignedIp : null,
+            assignedIpv6: c.ipv6Importable ? c.assignedIpv6 : null,
             userId: c.type === "site" ? null : (c.userId || null),
             type: c.type,
             siteAllowedCidrs: c.type === "site" ? c.siteAllowedCidrs.trim() : null,
           })) }),
         });
-        if (!res.ok) throw new Error("HTTP " + res.status);
+        if (!res.ok) {
+          const body = await res.text();
+          throw new Error("HTTP " + res.status + (body ? " — " + body.slice(0, 200) : ""));
+        }
         this.importResults = await res.json();
         await this.load();
       } catch (e) {
@@ -548,7 +552,7 @@ export default defineComponent({
             <span v-else>{{ userNameFor(p.userId) }}</span>
           </td>
           <td>
-            <div class="mono">{{ p.assignedIp }}</div>
+            <div class="mono">{{ p.assignedIp || p.assignedIpv6 }}</div>
             <div v-if="p.type === 'site' && p.siteAllowedCidrs" class="mono" style="font-size: var(--text-xs); color: var(--fg3); margin-top: 2px">
               → {{ p.siteAllowedCidrs }}
             </div>
@@ -691,23 +695,35 @@ export default defineComponent({
               </thead>
               <tbody>
                 <template v-for="c in importCandidates" :key="c.publicKey">
-                <tr :style="!c.importable ? 'opacity:0.45' : ''">
+                <tr :style="c.alreadyExists ? 'opacity:0.45' : ''">
                   <td>
                     <input type="checkbox" v-model="c.selected" :disabled="!c.importable"
                            style="width:15px;height:15px;accent-color:var(--accent);margin:0" />
                   </td>
                   <td class="mono" style="font-size:11px">{{ c.publicKey.slice(0,16) }}…
                     <span v-if="c.alreadyExists" class="badge badge-neutral" style="margin-left:4px;font-size:10px">{{ t('peers.import_exists') }}</span>
-                    <!-- Not a decoration: this is the reason the row cannot be
-                         selected, and without it the empty IP column reads as
-                         missing data rather than "has no IPv4". -->
-                    <span v-else-if="!c.assignedIp" class="badge badge-neutral" style="margin-left:4px;font-size:10px">{{ t('peers.import_ipv6_only') }}</span>
+                    <span v-else-if="c.blockedReason" class="badge badge-neutral" style="margin-left:4px;font-size:10px">{{ t('peers.import_blocked') }}</span>
                   </td>
-                  <td class="mono">{{ c.assignedIp || (c.assignedIpv6 || '—') }}</td>
+                  <td class="mono">
+                    <!-- The width sits on the inner element: a cell that may break anywhere
+                         shrinks to one character on a narrow screen. -->
+                    <div style="min-width:120px;overflow-wrap:anywhere">
+                      <div v-if="c.assignedIp || !c.assignedIpv6">{{ c.assignedIp || '—' }}</div>
+                      <div v-if="c.assignedIpv6" :style="c.assignedIp ? 'font-size:var(--text-xs);color:var(--fg3)' : ''">{{ c.assignedIpv6 }}</div>
+                    </div>
+                  </td>
+                  <!-- The reason the row cannot be selected, over the columns that have nothing to set. -->
+                  <td v-if="c.blockedReason" colspan="3">
+                    <div class="field-hint" style="margin:0">{{ t('peers.import_blocked_' + c.blockedReason.replaceAll('-', '_')) }}</div>
+                  </td>
+                  <template v-else>
                   <td>
-                    <input v-if="c.importable" class="input" style="height:28px;font-size:var(--text-sm);padding:2px 6px"
-                           v-model="c.name" :disabled="!c.selected" placeholder="Name" />
-                    <span v-else-if="!c.assignedIp && !c.alreadyExists" class="muted" style="font-size:var(--text-xs)">{{ t('peers.import_ipv6_only_hint') }}</span>
+                    <template v-if="c.importable">
+                      <input class="input" style="height:28px;font-size:var(--text-sm);padding:2px 6px"
+                             v-model="c.name" :disabled="!c.selected" placeholder="Name" />
+                      <div v-if="c.assignedIpv6 && !c.ipv6Importable" class="field-hint" style="margin-top:2px">{{ t('peers.import_without_ipv6') }}</div>
+                      <div v-if="c.assignedIp && !c.ipv4Importable" class="field-hint" style="margin-top:2px">{{ t('peers.import_without_ipv4') }}</div>
+                    </template>
                     <span v-else class="muted">—</span>
                   </td>
                   <td>
@@ -727,6 +743,7 @@ export default defineComponent({
                     <span v-else-if="c.importable" class="muted">{{ t('peers.import_site_no_user') }}</span>
                     <span v-else class="muted">—</span>
                   </td>
+                  </template>
                 </tr>
                 <tr v-if="c.importable && c.type === 'site'">
                   <td></td>

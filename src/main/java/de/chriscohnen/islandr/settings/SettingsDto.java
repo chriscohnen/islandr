@@ -123,13 +123,16 @@ public final class SettingsDto {
             int auditRetentionDays,
             // psk-default-on: the default for new devices, and how many active ones lack a key
             boolean pskByDefault,
-            long peersWithoutPsk
+            long peersWithoutPsk,
+            // BR-054: false where the "pause firewall writes" switch has no effect (host proxy)
+            boolean firewallPauseSupported
     ) {
         public static Response from(Settings s, String version, boolean encryptionKeyConfigured, String wgInterface,
                                      Instant tlsCertExpiresAt, de.chriscohnen.islandr.tls.TlsService.CertInfo tlsCertInfo,
                                      String trustedProxiesSeed,
                                      String tlsFingerprint, boolean tlsNamesOutOfDate,
-                                     String hubCertNames, String wanInterfaceDetected) {
+                                     String hubCertNames, String wanInterfaceDetected,
+                                     boolean firewallPauseSupported) {
             return new Response(
                     s.wgSubnet, s.wgSubnet6,
                     s.wgServerPublicKey, s.wgServerEndpoint,
@@ -186,7 +189,8 @@ public final class SettingsDto {
                     s.auditRetentionDays,
                     s.pskByDefault,
                     de.chriscohnen.islandr.peer.Peer.count(
-                            "enabled = true and (presharedKey is null or presharedKey = '')"));
+                            "enabled = true and (presharedKey is null or presharedKey = '')"),
+                    firewallPauseSupported);
         }
     }
 
@@ -232,16 +236,20 @@ public final class SettingsDto {
             @NotBlank String domain
     ) {}
 
+    /** A blank {@code serviceAccountJson} keeps the stored one, which the page never gets to see. */
     public record GoogleWorkspaceRequest(
             String serviceAccountJson,
             String impersonationEmail
     ) {}
 
     public record UpdateRequest(
-            @NotBlank @ValidCidr @ValidAssignableSubnet
+            // One of the two subnets is required (BR-049, SettingsService#requireTunnelSubnet).
+            // Here null means "leave alone", so a request that does not name the IPv4 subnet
+            // cannot switch the hub's IPv4 off; an empty string does.
+            @ValidCidr @ValidAssignableSubnet
             String wgSubnet,
 
-            // optional — null/blank = IPv4-only deployment
+            // null/blank = no IPv6 in the tunnel
             @ValidCidr @ValidAssignableSubnet
             String wgSubnet6,
 

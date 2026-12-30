@@ -69,8 +69,8 @@ public class AclMatrixResource {
             Map<String, Object> details = new LinkedHashMap<>();
             details.put("role", roleNames.getOrDefault(d.roleId(), d.roleId()));
             details.put("resource", resourceNames.getOrDefault(d.resourceId(), d.resourceId()));
-            if (d.toAllPorts() != null && d.toAllPorts()) details.put("ports", "all (current + future)");
-            if (d.fromAllPorts() != null && d.fromAllPorts()) details.put("portsBefore", "all (current + future)");
+            if (d.toAllPorts() != null && d.toAllPorts()) details.put("ports", DeletionAudit.ALL_PORTS);
+            if (d.fromAllPorts() != null && d.fromAllPorts()) details.put("portsBefore", DeletionAudit.ALL_PORTS);
             if (d.toPortIds() != null && !d.toPortIds().isEmpty())
                 details.put("ports", portIdsTolabels(d.toPortIds(), portLabels));
             if (d.fromPortIds() != null && !d.fromPortIds().isEmpty())
@@ -125,9 +125,7 @@ public class AclMatrixResource {
         if (ids.isEmpty()) return Map.of();
         Map<String, String> out = new HashMap<>();
         for (ResourcePort p : ResourcePort.<ResourcePort>list("id in ?1", ids)) {
-            String label = p.portSpec() + "/" + p.transport
-                    + (p.protocol != null && !p.protocol.isBlank() ? " (" + p.protocol + ")" : "");
-            out.put(p.id, label);
+            out.put(p.id, p.auditLabel());
         }
         return out;
     }

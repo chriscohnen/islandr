@@ -65,6 +65,7 @@ public class DashboardResource {
     @PersistenceContext EntityManager em;
     @jakarta.inject.Inject HostHealthSampler hostHealth;
     @jakarta.inject.Inject OperationsCheck operations;
+    @jakarta.inject.Inject de.chriscohnen.islandr.firewall.WritePause pause;
     @jakarta.inject.Inject de.chriscohnen.islandr.wg.WgAdapter wg;
     @jakarta.inject.Inject de.chriscohnen.islandr.dns.DnsQueryHandler dns;
     @jakarta.inject.Inject de.chriscohnen.islandr.dns.DnsResolverService dnsResolver;
@@ -127,7 +128,7 @@ public class DashboardResource {
                 User.count("passwordHash is not null") > 0,
                 s == null ? "never" : s.privateKeyRetention,
                 s != null && s.gravatarEnabled,
-                s != null && s.firewallDryRun);
+                s != null && pause.active());
 
         List<DashboardDto.AuditEntry> audit = AuditLog.<AuditLog>find(
                 "order by createdAt desc, id desc").page(0, STRIP_SIZE).list().stream()
@@ -161,7 +162,7 @@ public class DashboardResource {
                 .map(p -> new DashboardDto.PeerEntry(
                         p.id, p.name, p.userId,
                         p.userId == null ? null : userNames.get(p.userId),
-                        p.assignedIp, p.enabled, p.lastSeenAt,
+                        p.assignedIp, p.assignedIpv6, p.enabled, p.lastSeenAt,
                         p.connectionStatus(Instant.now()).name()))
                 .toList();
 
@@ -228,7 +229,7 @@ public class DashboardResource {
                             site.gatewayPeerId,
                             gw == null ? null : gw.name,
                             gwOnline,
-                            gw == null ? null : gw.assignedIp,
+                            gw == null ? null : gw.primaryAddress(),
                             gw == null ? null : gw.lastSeenAt,
                             gw == null ? null : gw.lat,
                             gw == null ? null : gw.lng,
@@ -271,7 +272,7 @@ public class DashboardResource {
                     // A peer has one hub, and it is written on the peer.
                     String edgeHubId = p.edgeHubId;
                     return new DashboardDto.TopologyLivePeer(
-                            p.id, p.name, p.type, p.assignedIp, p.lastSeenAt, p.deviceType,
+                            p.id, p.name, p.type, p.assignedIp, p.assignedIpv6, p.lastSeenAt, p.deviceType,
                             livePeerDnsFqdns.get(p.id),
                             de.chriscohnen.islandr.peer.PeerConnectionStatus.of(p.lastSeenAt, now).name(),
                             p.isRoadwarrior, edgeHubId);

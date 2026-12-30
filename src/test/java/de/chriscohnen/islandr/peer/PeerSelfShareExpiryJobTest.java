@@ -39,6 +39,7 @@ class PeerSelfShareExpiryJobTest {
     @AfterEach
     void cleanup() {
         QuarkusTransaction.requiringNew().run(() -> {
+            de.chriscohnen.islandr.settings.Settings.<de.chriscohnen.islandr.settings.Settings>findById(de.chriscohnen.islandr.settings.Settings.SINGLETON_ID).peerSelfShareEnabled = false;
             for (String id : userIds) {
                 Peer.delete("userId", id); // cascades peer_self_shares
                 User.deleteById(id);
@@ -54,6 +55,7 @@ class PeerSelfShareExpiryJobTest {
     private Seed seedShare(Instant validUntil) {
         String tag = UUID.randomUUID().toString().substring(0, 8);
         return QuarkusTransaction.requiringNew().call(() -> {
+            de.chriscohnen.islandr.settings.Settings.<de.chriscohnen.islandr.settings.Settings>findById(de.chriscohnen.islandr.settings.Settings.SINGLETON_ID).peerSelfShareEnabled = true;
             User owner = User.createNew("Owner " + tag, "owner-" + tag + "@example.test");
             owner.persist();
             User colleague = User.createNew("Colleague " + tag, "colleague-" + tag + "@example.test");

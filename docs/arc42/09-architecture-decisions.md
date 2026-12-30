@@ -32,6 +32,7 @@ All ADRs live in [`docs/adr/`](../adr/). Each includes a Pugh Matrix (–1/0/+1)
 | [ADR-0035](../adr/0035-sqlite-is-the-only-database.md) | SQLite is the only supported database | Accepted | PostgreSQL was never tested in CI and nobody runs it; one engine keeps the single-binary promise honest. Supersedes ADR-0004 |
 | [ADR-0036](../adr/0036-revocation-ends-running-connections.md) | Withdrawing access ends running connections | Accepted | A connection mark ties each open connection to the current grants, so a withdrawal reaches running sessions; needs no new program or root permission, unlike `conntrack -D`. |
 | [ADR-0037](../adr/0037-firewall-follows-the-commit.md) | A change is saved first, the firewall follows after the commit | Accepted | `nft` used to run inside the saving transaction: a slow one kept the admin waiting and blocked other saves. Now one worker applies after the commit and combines changes; a withdrawal counts a fraction of a second later. |
+| [ADR-0038](../adr/0038-backup-carries-secrets-readable.md) | The bucket backup carries stored secrets readable, inside the encrypted file | Accepted | Values encrypted with the server's own key were unreadable on a replacement server, which has another one. The backup key now protects them in the file, and the restoring hub encrypts them with its own key. |
 
 ## Cross-cutting ADR consequences
 
@@ -61,6 +62,7 @@ All ADRs live in [`docs/adr/`](../adr/). Each includes a Pugh Matrix (–1/0/+1)
 - ADR-0035 creates **R-200** (an operator who allows only PostgreSQL cannot adopt Islandr; the named triggers for a new decision are high availability and write contention) and closes **R-030** and **R-032**.
 - ADR-0036 creates **R-204** (Islandr overwrites the connection mark of tunnel connections it accepts) and reduces **R-201** to one-way UDP from the server.
 - ADR-0037 creates **R-206** (between saving a change and applying it, the previous ruleset is still active).
+- ADR-0038 creates **R-207** (the backup key alone opens the stored secrets in a backup file).
 - ADR-0011's 1.2.0 amendment (one fixed nft staging path, so sudo-rs on Ubuntu 26.04 can grant it exactly) creates **R-199** (a hub upgraded to 26.04 in place keeps pattern lines sudo-rs skips, and stops applying firewall changes without anything else breaking) and narrows **R-110** to a single file on new installs.
 - ADR-0011's 1.8.0 amendment (peer changes go through a root-owned helper) closes **R-203** on hubs that have it, narrows **R-111** and creates **R-205** (the helper and its sudoers line have to match).
 All risks are tracked in [Chapter 11](11-risks-and-technical-debt.md) with probability, impact, and mitigation references.

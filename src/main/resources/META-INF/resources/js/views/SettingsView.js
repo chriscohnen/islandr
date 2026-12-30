@@ -1,9 +1,11 @@
 import { defineComponent } from "vue";
 import { t, locale, formatDate } from "/js/i18n.js";
+import { hubAddress } from "/js/tunnelAddress.js";
 import { Icon } from "/js/Icons.js";
 import { registerSecurityKey } from "/js/webauthnClient.js";
 import { confirmDialog } from "/js/confirmDialog.js";
 import { cloudflareTokenUrl } from "/js/cloudflareToken.js";
+import { unreadableNames } from "/js/unreadableSecrets.js";
 
 // Public resolvers offered as one-click fill-ins for the client-DNS field —
 // IPv4 and IPv6 addresses toggle independently, so dual-stack setups (wgSubnet6)
@@ -72,8 +74,12 @@ export default defineComponent({
       webauthnRegistering: false,
       webauthnError: null,
       error: null,
+      saveError: null,
       info: null,
       savedRetention: "never",
+      savedSelfShare: false,
+      // False in a container install: the host proxy applies every change, the switch does nothing.
+      firewallPauseSupported: true,
       computedAllowedIpsPreview: "",
       sitesOutsideSupernetCount: 0,
       supernetWide: "",
@@ -279,15 +285,11 @@ export default defineComponent({
       const ms = new Date(this.tlsCertExpiresAt).getTime() - Date.now();
       return Math.ceil(ms / (1000 * 60 * 60 * 24));
     },
-    // First usable host address in the configured subnet, e.g. "10.8.0.0/24"
-    // -> "10.8.0.1/24". IPv4 only (dotted-quad); falls back to the documented
-    // default if the subnet field is empty/unparseable/IPv6.
-    wgSetupHostAddr() {
-      const cidr = this.form.wgSubnet;
-      const m = cidr && cidr.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);
-      if (!m) return "10.8.0.1/24";
-      const octets = [+m[1], +m[2], +m[3], Math.min(+m[4] + 1, 255)];
-      return octets.join(".") + "/" + m[5];
+    // The hub's address in each configured subnet, e.g. "10.8.0.0/24" -> "10.8.0.1/24";
+    // the documented default while neither field holds a subnet.
+    wgSetupHostAddrs() {
+      const addrs = [this.form.wgSubnet, this.form.wgSubnet6].map(hubAddress).filter(Boolean);
+      return addrs.length ? addrs : ["10.8.0.1/24"];
     },
     // Port from the configured "host:port" endpoint, falling back to the
     // conventional WireGuard default when nothing's set yet.
@@ -303,7 +305,7 @@ export default defineComponent({
       const iface = this.wgInterface;
       return `sudo ip link add ${iface} type wireguard\n`
         + `sudo wg set ${iface} private-key /etc/wireguard/${iface}.key listen-port ${this.wgSetupPort}\n`
-        + `sudo ip addr add ${this.wgSetupHostAddr} dev ${iface}\n`
+        + this.wgSetupHostAddrs.map((a) => `sudo ip addr add ${a} dev ${iface}\n`).join("")
         + `sudo ip link set ${iface} up`;
     },
   },
@@ -481,6 +483,8 @@ export default defineComponent({
         if (!res.ok) throw new Error("HTTP " + res.status);
         const s = await res.json();
         this.savedRetention = s.privateKeyRetention || "never";
+        this.savedSelfShare = !!s.peerSelfShareEnabled;
+        this.firewallPauseSupported = s.firewallPauseSupported !== false;
         this.encryptionKeyConfigured = !!s.encryptionKeyConfigured;
         this.wgInterface = s.wgInterface || "wg0";
         this.wanInterface = s.wanInterface || "";
@@ -598,6 +602,7 @@ export default defineComponent({
     async save() {
       this.saving = true;
       this.error = null;
+      this.saveError = null;
       this.info = null;
       try {
         const body = {
@@ -626,6 +631,13 @@ export default defineComponent({
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body),
         });
+        if (res.status === 409) {
+          // The only conflict here (BR-049): peers have no address but the one in the subnet that was emptied.
+          const c = await res.json();
+          this.saveError = t("settings.subnet_still_needed", { family: c.family, n: c.count,
+            names: c.peers.join(", ") + (c.count > c.peers.length ? ", …" : "") });
+          return;
+        }
         if (!res.ok) {
           const text = await res.text();
           throw new Error("HTTP " + res.status + (text ? " — " + text.slice(0, 200) : ""));
@@ -637,13 +649,15 @@ export default defineComponent({
           setupComplete: s.setupComplete,
         };
         this.savedRetention = s.privateKeyRetention || "never";
+        this.savedSelfShare = !!s.peerSelfShareEnabled;
+        this.firewallPauseSupported = s.firewallPauseSupported !== false;
         this.computedAllowedIpsPreview = s.computedAllowedIpsPreview || "";
         this.refreshAllowedIpsPreview(); // also refreshes sitesOutsideSupernetCount
         this.encryptionKeyConfigured = !!s.encryptionKeyConfigured;
         this.info = t("settings.saved");
         this.$emit("settings-changed", s);
       } catch (e) {
-        this.error = t("settings.error_save", { error: e.message });
+        this.saveError = t("settings.error_save", { error: e.message });
       } finally {
         this.saving = false;
       }
@@ -1141,6 +1155,10 @@ export default defineComponent({
       reader.readAsText(file);
     },
 
+    unreadableText(counts) {
+      const what = unreadableNames(counts, t);
+      return what && t("backup.unreadable_other_key", { what });
+    },
     async confirmImport() {
       if (!this.configImportData) return;
       if (!await confirmDialog(t("settings.config_import_confirm"))) return;
@@ -1288,7 +1306,7 @@ export default defineComponent({
 
           <div class="field">
             <label for="wgSubnet">{{ t('settings.field_subnet') }}</label>
-            <input id="wgSubnet" class="input mono" v-model="form.wgSubnet" required placeholder="10.8.0.0/24" />
+            <input id="wgSubnet" class="input mono" v-model="form.wgSubnet" :required="!form.wgSubnet6.trim()" placeholder="10.8.0.0/24" />
             <div class="field-hint">{{ t('settings.hint_subnet') }}
               <span v-if="wgSubnetCapacity !== null"> {{ t('settings.subnet_capacity', { n: formatCount(wgSubnetCapacity) }) }}</span>
             </div>
@@ -1296,7 +1314,7 @@ export default defineComponent({
 
           <div class="field">
             <label for="wgSubnet6">{{ t('settings.field_subnet6') }}</label>
-            <input id="wgSubnet6" class="input mono" v-model="form.wgSubnet6" placeholder="fd11::/64" />
+            <input id="wgSubnet6" class="input mono" v-model="form.wgSubnet6" :required="!form.wgSubnet.trim()" placeholder="fd11::/64" />
             <div class="field-hint">{{ t('settings.hint_subnet6') }}</div>
           </div>
 
@@ -1338,7 +1356,7 @@ export default defineComponent({
             <div v-if="probeResult" style="margin-top: var(--space-2); display: flex; gap: var(--space-4); flex-wrap: wrap; font-size: var(--text-sm); font-family: var(--font-sans)">
               <span>
                 {{ t('settings.probe_status') }}
-                <span :style="probeResult.ifStatus === 'up' ? 'color:var(--status-ok)' : probeResult.ifStatus === 'down' ? 'color:var(--status-error)' : 'color:var(--fg3)'">
+                <span :style="probeResult.ifStatus === 'up' ? 'color:var(--success-fg)' : probeResult.ifStatus === 'down' ? 'color:var(--danger-fg)' : 'color:var(--fg3)'">
                   {{ probeResult.ifStatus }}
                 </span>
               </span>
@@ -1772,7 +1790,7 @@ export default defineComponent({
               <div v-if="acmeLastRenewalAt"><span class="muted">{{ t('settings.acme_last_renewal') }}</span> <span class="mono">{{ formatDate(acmeLastRenewalAt) }}</span></div>
               <div v-if="acmeLastAttemptAt"><span class="muted">{{ t('settings.acme_last_attempt') }}</span> <span class="mono">{{ formatDate(acmeLastAttemptAt) }}</span></div>
               <div v-if="acmeChallengeType === 'dns-01' && acmeDnsProvider === 'cloudflare' && acmeDnsChallengeName"><span class="muted">{{ t('settings.acme_dns_name_active') }}</span> <span style="font-family: var(--font-mono); overflow-wrap: anywhere">{{ acmeDnsChallengeName }}</span></div>
-              <div v-if="acmeLastError" style="color: var(--status-error)">{{ t('settings.acme_last_error') }} {{ acmeLastError }}</div>
+              <div v-if="acmeLastError" style="color: var(--danger-fg)">{{ t('settings.acme_last_error') }} {{ acmeLastError }}</div>
             </div>
             <div style="margin-top: var(--space-3); display: flex; gap: var(--space-2)">
               <!-- A stuck attempt (tlsMode already flips to 'acme' on the very
@@ -1790,6 +1808,7 @@ export default defineComponent({
 
           <div v-if="acmeDnsPendingRecordValue" class="callout callout-warning" style="margin-top: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2)">
             <div>{{ t('settings.acme_dns_pending_hint') }}</div>
+            <div v-if="!acmeLastError">{{ t('settings.acme_dns_pending_stays') }}</div>
             <div style="display:flex; flex-direction:column; gap:var(--space-1); font-size:var(--text-sm)">
               <div><span class="muted">{{ t('settings.acme_dns_record_name') }}</span> <span class="mono">{{ acmeDnsPendingRecordName }}</span></div>
               <div style="display:flex; align-items:center; gap:var(--space-2)">
@@ -2014,7 +2033,7 @@ export default defineComponent({
       </div>
 
       <!-- Firewall -->
-      <div class="card card-pad">
+      <div v-if="firewallPauseSupported" class="card card-pad">
         <h2 style="margin: 0 0 var(--space-4); font-size: var(--text-md); font-weight: 600; color: var(--fg1)">{{ t('settings.section_firewall') }}</h2>
         <div style="display: flex; flex-direction: column; gap: var(--space-2)">
           <label style="display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; user-select: none; font-family: var(--font-sans); font-size: var(--text-sm); color: var(--fg1); font-weight: 500; text-transform: none; letter-spacing: 0">
@@ -2042,6 +2061,9 @@ export default defineComponent({
             <span>{{ t('settings.peer_self_share_label') }}</span>
           </label>
           <div class="field-hint" style="margin-top: 0">{{ t('settings.peer_self_share_hint') }}</div>
+          <div v-if="savedSelfShare && !form.peerSelfShareEnabled" class="callout callout-warning" role="status">
+            <div>{{ t('settings.peer_self_share_off_warning') }}</div>
+          </div>
           <label style="display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; user-select: none; font-family: var(--font-sans); font-size: var(--text-sm); color: var(--fg1); font-weight: 500; text-transform: none; letter-spacing: 0; margin-top: var(--space-3)">
             <input type="checkbox" v-model="form.ironRdpEnabled" style="width: 16px; height: 16px; accent-color: var(--accent); margin: 0" />
             <span>{{ t('settings.iron_rdp_label') }}</span>
@@ -2127,6 +2149,8 @@ export default defineComponent({
 
       <!-- Save + Meta + Version -->
       <div style="display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap">
+        <!-- Here and not at the top: the page is long, and whoever pressed the button is looking at it. -->
+        <div v-if="saveError" class="error-banner" role="alert" style="flex-basis: 100%; margin: 0">{{ saveError }}</div>
         <button type="submit" class="btn btn-primary" :disabled="saving">
           {{ saving ? t('settings.btn_saving') : t('settings.btn_save') }}
         </button>
@@ -2143,13 +2167,13 @@ export default defineComponent({
             {{ versionChecking ? t('settings.version_checking') : t('settings.version_check_btn') }}
           </button>
           <span v-if="versionCheck && !versionCheck.error" style="font-size: var(--text-sm); font-family: var(--font-mono)">
-            <span v-if="versionCheck.upToDate" style="color: var(--status-ok)">{{ t('settings.version_current') }}</span>
-            <span v-else style="color: var(--status-warn)">
+            <span v-if="versionCheck.upToDate" style="color: var(--success-fg)">{{ t('settings.version_current') }}</span>
+            <span v-else style="color: var(--warning-fg)">
               {{ t('settings.version_available', { latest: versionCheck.latest }) }}
               <a v-if="versionCheck.releaseUrl" :href="versionCheck.releaseUrl" target="_blank" rel="noopener" style="margin-left: var(--space-2)">{{ t('settings.version_release') }}</a>
             </span>
           </span>
-          <span v-if="versionCheck && versionCheck.error" style="font-size: var(--text-sm); color: var(--status-warn)">{{ versionCheck.error }}</span>
+          <span v-if="versionCheck && versionCheck.error" style="font-size: var(--text-sm); color: var(--warning-fg)">{{ versionCheck.error }}</span>
         </div>
 
         <!-- That Islandr is open source is its strongest argument against a
@@ -2197,7 +2221,7 @@ export default defineComponent({
               {{ t('settings.backup_present', { when: formatDate(backups.database.modifiedAt) }) }}
             </span>
             <span v-else-if="backups.binary.present || backups.database.present"
-                  style="color: var(--status-warn)">
+                  style="color: var(--warning-fg)">
               {{ t('settings.backup_partial') }}
             </span>
             <span v-else>{{ t('settings.backup_none') }}</span>
@@ -2223,7 +2247,7 @@ export default defineComponent({
         </div>
         <div style="display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap">
           <span class="muted" style="min-width: 120px; font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.08em">{{ t('settings.enforcement_mode') }}</span>
-          <span style="font-size: var(--text-sm); font-weight: 600" :style="'color: ' + (!enforcement.runtime.socketMode || enforcement.status === 'active' ? 'var(--status-ok)' : 'var(--status-warn)')">{{ enforcementModeLabel() }}</span>
+          <span style="font-size: var(--text-sm); font-weight: 600" :style="'color: ' + (!enforcement.runtime.socketMode || enforcement.status === 'active' ? 'var(--success-fg)' : 'var(--warning-fg)')">{{ enforcementModeLabel() }}</span>
           <span v-if="enforcement.lastProbeAt" class="muted mono" style="font-size: var(--text-xs)">· {{ t('settings.enforcement_last_probe') }} {{ formatDate(enforcement.lastProbeAt) }}</span>
         </div>
 
@@ -2287,6 +2311,9 @@ export default defineComponent({
           resources: configImportResult.resources
         }) }}
       </div>
+      <div v-if="configImportResult && unreadableText(configImportResult.unreadable)" class="callout callout-warning" style="margin-top: var(--space-2)">
+        {{ unreadableText(configImportResult.unreadable) }}
+      </div>
     </div>
 
     <!-- Switching the firewall from dry-run to live cuts off every peer on the
@@ -2304,7 +2331,7 @@ export default defineComponent({
           </div>
           <ul class="mono" style="margin: var(--space-4) 0 0; padding-left: var(--space-5); font-size: var(--text-sm); color: var(--fg2)">
             <li v-for="c in enforceConfirm.candidates.slice(0, 8)" :key="c.publicKey">
-              {{ c.assignedIp || c.allowedIps || '—' }}
+              {{ c.assignedIp || c.assignedIpv6 || c.allowedIps || '—' }}
             </li>
           </ul>
           <div v-if="enforceConfirm.count > 8" class="field-hint">+ {{ enforceConfirm.count - 8 }}</div>

@@ -1,5 +1,6 @@
 package de.chriscohnen.islandr.external;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -26,7 +27,8 @@ public final class EdgeHubDto {
     @RegisterForReflection
     public record PskResponse(List<PeerPsk> peers) {}
 
-    /** One peer in the plan (edge-plan-peers). The preshared key is not here, only
+    /** One peer in the plan: a device with its addresses, a gateway also with the networks
+     *  behind it. The preshared key is not here, only
      *  whether one exists — it comes from {@code …/psks} under its own scope. */
     @RegisterForReflection
     public record PlanPeer(String id, String name, String publicKey, List<String> allowedIps,
@@ -35,11 +37,30 @@ public final class EdgeHubDto {
     @RegisterForReflection
     public record PlanEdge(String id, String name) {}
 
-    /** ADR-I-0005, format version 1, peers part only. {@code serial} rises when the
-     *  peers change; {@code generatedAt} is not part of that comparison. */
+    /**
+     * One decision about traffic through the edge (BR-046). The first flow that matches a new
+     * connection decides; what no flow names is denied.
+     *
+     * @param action {@code allow} or {@code deny}
+     * @param proto  {@code tcp}, {@code udp}, {@code icmp} (echo request only) or {@code any}
+     * @param ports  numbers and {@code "from-to"} ranges; left out when every port is meant
+     */
+    @RegisterForReflection
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record PlanFlow(String action, int family, String src, String dst, String proto,
+                           List<Object> ports, String comment) {}
+
+    /** ADR-I-0005/I-0008, format version 2. {@code serial} rises when anything but
+     *  {@code generatedAt} changes. */
     @RegisterForReflection
     public record PlanResponse(int planVersion, int serial, Instant generatedAt, PlanEdge edge,
-                               List<PlanPeer> peers) {}
+                               List<String> networks, List<String> tunnelSubnets,
+                               List<PlanPeer> peers, List<PlanFlow> flows) {
+
+        PlanResponse issued(int serial, Instant at) {
+            return new PlanResponse(planVersion, serial, at, edge, networks, tunnelSubnets, peers, flows);
+        }
+    }
 
     /** One peer's observed activity, as the edge's own {@code wg show dump}
      *  would report it — same shape {@code WgAdapter.PeerStatus} carries for

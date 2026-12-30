@@ -12,7 +12,7 @@ import java.time.Instant;
 /**
  * Takes a {@link PeerSelfShare} out of the ruleset when its {@code validUntil} passes.
  *
- * <p>{@code RuleBuilder} checks {@link PeerSelfShare#isLiveAt} while it builds, but nothing
+ * <p>{@code RuleBuilder} asks {@link PeerSelfShare#live} while it builds, but nothing
  * rebuilt when the deadline went by, so a sixty-minute share stayed open until some unrelated
  * change recomputed the rules. This ticks every minute and recomputes once when at least one
  * live share lapsed since the previous tick, the same shape as

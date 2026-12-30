@@ -64,7 +64,8 @@ public class ApiKeyScope extends PanacheEntityBase {
 
     /** edge-plan-peers, V87 binding — always edge-bound; read the plan the edge is
      *  to apply (GET /api/external/v1/edge/{id}/plan). Weaker than {@link #PSKS_READ}:
-     *  the plan names a peer's public key and addresses but never its preshared key. */
+     *  the plan names a peer's public key, its addresses and what it reaches, but never its
+     *  preshared key. */
     public static final String PLAN_READ = "plan:read";
 
     /** monitoring-status-endpoint (#71): read the install's health gauges

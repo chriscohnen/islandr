@@ -20,13 +20,13 @@ an event.
 
 ## Direction
 
-**Edge hubs** are the next larger piece of work: a second WireGuard hub at a
-remote site, so that a distant office keeps its traffic local instead of
-sending it through the central hub. Since 1.2 the model is in place — a
-device belongs to exactly one hub, and its configuration points at that hub.
-What does not exist yet is the edge itself: software that fetches its peers
-and firewall rules from the central hub over the API and enforces them
-locally. Until it does, edge hubs are groundwork, not something to deploy.
+**Edge hubs** put a second WireGuard hub at a remote site, so that a distant
+office keeps its traffic local instead of sending it through the central hub.
+Users, roles and grants stay in one place: a device or a site gateway belongs
+to exactly one hub, and each edge is told which of them it serves and who
+reaches what there. The edge needs software that is not part of Islandr; the
+interface is
+[documented](https://github.com/chriscohnen/islandr/blob/main/src/main/resources/META-INF/resources/api/openapi.yml).
 
 In between, smaller releases keep fixing what real installations run into.
 

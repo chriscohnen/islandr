@@ -45,7 +45,7 @@ class PeerUserReassignTest {
     private Peer imported(String type, String cidrs) {
         String pk = "REASSIGN" + UUID.randomUUID().toString().replace("-", "").substring(0, 18) + "AAAAAAAAAAAAAAAA=";
         peers.wgImport(List.of(new PeerDto.WgImportEntry(pk, "p-" + pk.substring(8, 14),
-                nextFreeIp(), null, type, cidrs)));
+                nextFreeIp(), null, null, type, cidrs)));
         return Peer.find("publicKey", pk).firstResult();
     }
 

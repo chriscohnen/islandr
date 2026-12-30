@@ -19,7 +19,11 @@ public class SettingsService {
     // domain typed in.
     static final String DEFAULT_DNS_RESOLVER_ZONE = "islandr.internal";
 
+    /** How many names an error message lists before it says "and more". */
+    private static final int NAMED_PEERS = 5;
+
     @Inject EncryptionService encSvc;
+    @Inject de.chriscohnen.islandr.peer.PeerSelfShareService selfShares;
 
     /**
      * The current settings row. Read-only for callers — never mutate the
@@ -48,8 +52,17 @@ public class SettingsService {
                     + "set ISLANDR_ENCRYPTION_KEY_PATH or ISLANDR_ENCRYPTION_KEY, or pick another retention mode");
         }
 
-        s.wgSubnet = req.wgSubnet();
-        s.wgSubnet6 = (req.wgSubnet6() == null || req.wgSubnet6().isBlank()) ? null : req.wgSubnet6().strip();
+        String subnet4 = req.wgSubnet() == null ? s.wgSubnet : blankToNull(req.wgSubnet());
+        String subnet6 = blankToNull(req.wgSubnet6());
+        requireTunnelSubnet(subnet4, subnet6);
+        if (subnet4 == null && s.wgSubnet != null) {
+            refuseIfPeersLoseTheirAddress("IPv4", "assignedIp is not null and assignedIpv6 is null");
+        }
+        if (subnet6 == null && s.wgSubnet6 != null) {
+            refuseIfPeersLoseTheirAddress("IPv6", "assignedIpv6 is not null and assignedIp is null");
+        }
+        s.wgSubnet = subnet4;
+        s.wgSubnet6 = subnet6;
         s.wgServerPublicKey = req.wgServerPublicKey();
         s.wgServerEndpoint = req.wgServerEndpoint();
         String allowedIpsMode = (req.allowedIpsMode() == null || req.allowedIpsMode().isBlank())
@@ -69,6 +82,7 @@ public class SettingsService {
         s.oidcAutoProvision = req.oidcAutoProvision();
         s.firewallDryRun = req.firewallDryRun();
         s.selfServicePeerCreation = req.selfServicePeerCreation();
+        boolean sharingSwitched = s.peerSelfShareEnabled != req.peerSelfShareEnabled();
         s.peerSelfShareEnabled = req.peerSelfShareEnabled();
         if (req.externalApiEnabled() != null) s.externalApiEnabled = req.externalApiEnabled();
         // Trusted proxies (issue #80). Null leaves it alone so an older client
@@ -110,6 +124,7 @@ public class SettingsService {
         s.dnsResolveAllResourcesAndPeers = req.dnsResolveAllResourcesAndPeers();
         s.updatedAt = Instant.now();
         s.updatedBy = actor;
+        if (sharingSwitched) selfShares.switched(actor);
 
         migrateKeys(oldMode, newMode);
         // No explicit persist() needed — Panache flushes managed entities on commit.
@@ -181,6 +196,39 @@ public class SettingsService {
         return name;
     }
 
+    /** BR-049: without a subnet no peer can be given an address, and each field takes its own family. */
+    private static void requireTunnelSubnet(String subnet4, String subnet6) {
+        if (subnet4 == null && subnet6 == null) {
+            throw badRequest("the tunnel needs at least one subnet, IPv4 (wgSubnet) or IPv6 (wgSubnet6)");
+        }
+        if (subnet4 != null && subnet4.contains(":")) {
+            throw badRequest("wgSubnet takes an IPv4 subnet; " + subnet4 + " belongs into wgSubnet6");
+        }
+        if (subnet6 != null && !subnet6.contains(":")) {
+            throw badRequest("wgSubnet6 takes an IPv6 subnet; " + subnet6 + " belongs into wgSubnet");
+        }
+    }
+
+    /**
+     * BR-049: a subnet cannot go while a peer has its only address in it. Changing a subnet stays
+     * possible — that is how a hub moves to another range, the peers follow one by one. A peer that
+     * has both addresses keeps the one that is no longer served until somebody removes it.
+     */
+    private static void refuseIfPeersLoseTheirAddress(String family, String onlyThisFamily) {
+        List<String> names = Peer.<Peer>list(onlyThisFamily + " order by lower(name)").stream().map(p -> p.name).toList();
+        if (names.isEmpty()) return;
+        List<String> some = names.size() > NAMED_PEERS ? names.subList(0, NAMED_PEERS) : names;
+        String message = "the " + family + " subnet cannot be removed: " + names.size() + " peer(s) have no other address ("
+                + String.join(", ", some) + (names.size() > some.size() ? ", …" : "") + ")";
+        throw new WebApplicationException(message, jakarta.ws.rs.core.Response.status(409)
+                .entity(java.util.Map.of("error", message, "family", family, "count", names.size(), "peers", some))
+                .type(jakarta.ws.rs.core.MediaType.APPLICATION_JSON).build());
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s.strip();
+    }
+
     private static WebApplicationException badRequest(String message) {
         return new WebApplicationException(message,
                 jakarta.ws.rs.core.Response.status(400).entity(message)
@@ -190,14 +238,23 @@ public class SettingsService {
     @Transactional
     public Settings updateGoogleWorkspace(SettingsDto.GoogleWorkspaceRequest req, String actor) {
         Settings s = get();
-        if (req.serviceAccountJson() == null || req.serviceAccountJson().isBlank()) {
-            s.googleWsServiceAccountJson = null;
-        } else {
-            String json = req.serviceAccountJson().strip();
-            s.googleWsServiceAccountJson = encSvc.isConfigured() ? encSvc.encrypt(json) : json;
+        String json = blankToNull(req.serviceAccountJson());
+        String email = blankToNull(req.impersonationEmail());
+        if (email == null) {
+            throw badRequest("the address of a Google Workspace admin is required; to remove the service account, delete the configuration");
         }
-        s.googleWsImpersonationEmail = (req.impersonationEmail() == null || req.impersonationEmail().isBlank())
-                ? null : req.impersonationEmail().strip();
+        if (json != null) s.googleWsServiceAccountJson = encSvc.isConfigured() ? encSvc.encrypt(json) : json;
+        s.googleWsImpersonationEmail = email;
+        s.updatedAt = Instant.now();
+        s.updatedBy = actor;
+        return s;
+    }
+
+    @Transactional
+    public Settings removeGoogleWorkspace(String actor) {
+        Settings s = get();
+        s.googleWsServiceAccountJson = null;
+        s.googleWsImpersonationEmail = null;
         s.updatedAt = Instant.now();
         s.updatedBy = actor;
         return s;

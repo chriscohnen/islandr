@@ -295,7 +295,7 @@ class DnsWireFormatTest {
         return out.toByteArray();
     }
 
-    private static byte[] rawQuery(int id, boolean recursionDesired, String name, int qtype) throws Exception {
+    static byte[] rawQuery(int id, boolean recursionDesired, String name, int qtype) throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         writeU16(out, id);
         writeU16(out, recursionDesired ? 0x0100 : 0);

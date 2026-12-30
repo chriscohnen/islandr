@@ -110,6 +110,7 @@ class AcmeSettingsStore {
         s.acmeDnsPendingChallengeUrl = challengeUrl;
         s.acmeDnsPendingFinalizeUrl = finalizeUrl;
         s.acmeLastAttemptAt = Instant.now();
+        s.acmeLastError = null; // it was about an earlier attempt, not about the value shown now
         LOG.infof("ACME: dns-01 (manual) challenge pending for %s — add %s TXT %s",
                 s.acmeDomain, recordName, recordValue);
     }
@@ -121,6 +122,15 @@ class AcmeSettingsStore {
         return new PendingManualDns(s.acmeDnsPendingRecordName, s.acmeDnsPendingRecordValue,
                 s.acmeDnsPendingOrderUrl, s.acmeDnsPendingAuthzUrl,
                 s.acmeDnsPendingChallengeUrl, s.acmeDnsPendingFinalizeUrl);
+    }
+
+    /** The same, but only while it is what the next attempt would ask for again:
+     *  still this method, still this domain. */
+    @Transactional
+    PendingManualDns manualDnsPendingFor(String recordName) {
+        Settings s = settingsSvc.get();
+        boolean manual = "dns-01".equals(s.acmeChallengeType) && "manual".equals(s.acmeDnsProvider);
+        return manual && recordName.equals(s.acmeDnsPendingRecordName) ? manualDnsPending() : null;
     }
 
     @Transactional

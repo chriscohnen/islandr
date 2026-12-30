@@ -701,7 +701,7 @@ export default defineComponent({
            class="node live" :style="isMulti(pt.gateway) ? '' : 'cursor:pointer'"
            :transform="'translate('+pt.x+','+pt.y+')'">
          <g :transform="'scale('+(1/zoom)+')'">
-          <circle class="node-ring worldmap-pin" :r="SITE_R" :style="pt.gateway.gatewayOnline ? 'stroke: var(--status-ok); stroke-width: 2' : 'stroke: var(--fg3); stroke-width: 1.6'"
+          <circle class="node-ring worldmap-pin" :r="SITE_R" :style="pt.gateway.gatewayOnline ? 'stroke: var(--success-fg); stroke-width: 2' : 'stroke: var(--fg3); stroke-width: 1.6'"
                   :cursor="isMulti(pt.gateway) ? 'default' : 'pointer'"
                   @click="onGatewayClick(pt.gateway)"
                   @mouseenter="showGatewayTooltip($event, pt.gateway)"
@@ -764,12 +764,12 @@ export default defineComponent({
           </div>
           <div style="font-size: var(--text-xs); color: var(--fg3); font-family: var(--font-sans); text-transform: none; letter-spacing: 0">
             <div v-if="!portal && tooltip.gateway.gatewayIp" style="margin-bottom: 2px">
-              <span :style="tooltip.gateway.gatewayOnline ? 'color:var(--status-ok)' : 'color:var(--fg3)'"
+              <span :style="tooltip.gateway.gatewayOnline ? 'color:var(--success-fg)' : 'color:var(--fg3)'"
                     style="font-size:9px">{{ tooltip.gateway.gatewayOnline ? '●' : '○' }}</span>
               <span style="font-family: var(--font-mono); color: var(--fg2)">{{ tooltip.gateway.gatewayIp }}</span>
             </div>
             <div v-if="portal">
-              <span :style="tooltip.gateway.gatewayOnline ? 'color:var(--status-ok)' : 'color:var(--fg3)'"
+              <span :style="tooltip.gateway.gatewayOnline ? 'color:var(--success-fg)' : 'color:var(--fg3)'"
                     style="font-size:9px">{{ tooltip.gateway.gatewayOnline ? '●' : '○' }}</span>
               {{ tooltip.gateway.gatewayOnline ? t('topology.portal_connected') : t('topology.portal_disconnected') }}
             </div>

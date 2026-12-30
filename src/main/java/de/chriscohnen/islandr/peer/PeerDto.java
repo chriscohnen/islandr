@@ -140,10 +140,10 @@ public final class PeerDto {
      */
     public record CreateRequest(
             @NotBlank @Size(max = 64, message = "name must be at most 64 characters") String name,
-            @NotBlank @ValidIpAddress
+            // At least one of the two addresses (BR-048), each checked against its subnet in the service.
+            @ValidIpAddress
             String assignedIp,
 
-            // Optional IPv6 address for dual-stack peers. Validated against wgSubnet6 in service.
             @ValidIpAddress
             String assignedIpv6,
 
@@ -184,8 +184,8 @@ public final class PeerDto {
             String locationLabel,
 
             // peer-hub-assignment (ADR-I-0003): the hub this peer will dial in
-            // at. Omitted/blank = the central hub. Client peers only — a site
-            // gateway peer is refused, see Peer.edgeHubId.
+            // at. Omitted/blank = the central hub. For a site gateway it also
+            // decides where the networks behind it are, see Peer.edgeHubId.
             String edgeHubId
     ) {
         public boolean hasPublicKey()  { return publicKey  != null && !publicKey.isBlank(); }
@@ -226,10 +226,13 @@ public final class PeerDto {
      */
     public record UpdateRequest(
             @NotBlank @Size(max = 64, message = "name must be at most 64 characters") String name,
-            @NotBlank @ValidIpAddress
+            // Omitted (null) leaves the IPv4 address alone, "" removes it. Not the omitted-means-cleared
+            // rule of the other nullable fields: a request that merely forgot it must not take a
+            // device off the network. One address has to remain (BR-048).
+            @ValidIpAddress
             String assignedIp,
 
-            // Optional IPv6 address for dual-stack peers.
+            // Omitted or "" = no IPv6 address.
             @ValidIpAddress
             String assignedIpv6,
 
@@ -322,8 +325,8 @@ public final class PeerDto {
     public record WgImportCandidate(
             String publicKey,
             String allowedIps,   // as reported by wg, e.g. "10.8.0.5/32"
-            String assignedIp,   // first IPv4 address stripped from allowedIps; null if none
-            String assignedIpv6, // first IPv6 address stripped from allowedIps; null if none
+            String assignedIp,   // the peer's own IPv4 address (the first /32); null if none
+            String assignedIpv6, // the peer's own IPv6 address (the first /128); null if none
             String endpoint,     // last known endpoint IP:port, null if never connected
             // Networks routed behind this peer: every AllowedIP that is not the
             // peer's own host address. Non-null means wg is already treating this
@@ -333,23 +336,30 @@ public final class PeerDto {
             boolean alreadyExists,
             /**
              * Whether this candidate can actually be imported. False for a peer
-             * Islandr already manages, and false for one with no IPv4 address:
-             * the peer model treats IPv4 as the primary address and IPv6 as the
-             * optional second one, so an IPv6-only peer has nothing to be keyed
-             * on. Kept separate from {@code alreadyExists} so the dialog can say
-             * which of the two reasons applies instead of greying a row out for
-             * an unstated one — offering an import that is certain to fail
-             * validation is worse than offering none.
+             * Islandr already manages, and false for one whose addresses the
+             * import would refuse ({@code blockedReason}): offering an import that
+             * is certain to fail validation is worse than offering none.
              */
-            boolean importable
+            boolean importable,
+            /** Why it cannot be imported: {@code no-address}, {@code outside-subnet},
+             *  {@code no-ipv4-subnet} or {@code no-ipv6-subnet}. Null when it can, and for a peer that already exists. */
+            String blockedReason,
+            /** False when {@code assignedIpv6} is set but cannot be taken over, because the settings
+             *  have no IPv6 subnet it lies in. The peer then comes in with its IPv4 address only. */
+            boolean ipv6Importable,
+            /** The same for {@code assignedIp}, on a hub without an IPv4 subnet. */
+            boolean ipv4Importable
     ) {}
 
     /** One entry in a {@code POST /api/v1/peers/wg-import} request. */
     public record WgImportEntry(
             @NotBlank String publicKey,
             @NotBlank String name,
-            @NotBlank @ValidIpAddress
+            // At least one of the two (BR-048); the service checks it, and that each lies in its subnet.
+            @ValidIpAddress
             String assignedIp,
+            @ValidIpAddress
+            String assignedIpv6,
             String userId,       // optional — peer may be unassigned; ignored for type='site'
             @Pattern(regexp = "^$|^(client|site)$",
                     message = "type must be 'client' or 'site'")

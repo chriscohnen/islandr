@@ -78,7 +78,7 @@ public class GoogleWorkspaceImportResource {
                         String status;
                         if (existingEmails.contains(u.email().toLowerCase())) {
                             status = "existing";
-                        } else if (u.suspended()) {
+                        } else if (u.blocked()) {
                             status = "suspended";
                         } else {
                             status = "new";

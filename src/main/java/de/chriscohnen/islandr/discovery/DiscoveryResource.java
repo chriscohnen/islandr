@@ -205,6 +205,10 @@ public class DiscoveryResource {
         if (!jobs.isRealScan()) return;
         if (site.gatewayPeerId == null) return;
         Peer gw = Peer.findById(site.gatewayPeerId);
+        // Its handshakes are real, but the edge's: this hub has no tunnel to the network.
+        if (gw != null && gw.edgeHubId != null) {
+            throw conflict("the site's gateway peer dials in at an edge hub, so this hub cannot reach the network");
+        }
         Instant threshold = Instant.now().minus(GATEWAY_WINDOW);
         if (gw == null || gw.lastSeenAt == null || !gw.lastSeenAt.isAfter(threshold)) {
             throw conflict("the site's gateway peer is not connected (no recent handshake)");

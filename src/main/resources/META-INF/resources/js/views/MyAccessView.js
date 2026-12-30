@@ -181,6 +181,7 @@ export default defineComponent({
         const res = await fetch(url);
         if (!res.ok) throw new Error("HTTP " + res.status);
         this.peers = await res.json();
+        if (this.topology) this.loadTopology(); // it shows these devices too
       } catch (e) {
         this.error = t("myaccess.error_load", { error: e.message });
       } finally {
@@ -343,14 +344,13 @@ export default defineComponent({
     // alongside load()/loadGrants() — most visits just want the plain list.
     async selectGrantsTab(tab) {
       this.grantsTab = tab;
-      if ((tab === "topology" || tab === "map") && !this.topology && !this.topologyLoading) {
-        await this.loadTopology();
-      }
+      // Every time, not only the first: whether a device is connected changes while the page is open.
+      if ((tab === "topology" || tab === "map") && !this.topologyLoading) await this.loadTopology();
       if (tab === "activity") this.activityLoaded = true;
       if (tab === "traffic") this.trafficLoaded = true;
     },
     async loadTopology() {
-      this.topologyLoading = true;
+      this.topologyLoading = !this.topology; // a refresh keeps the diagram, its zoom and what is unfolded
       this.topologyError = null;
       try {
         const url = this.viewAsUserId
@@ -636,6 +636,10 @@ export default defineComponent({
         const res = await fetch(url);
         if (res.status === 404) {
           this.error = t("myaccess.err_no_conf");
+          return;
+        }
+        if (res.status === 409) {
+          this.error = t("myaccess.err_key_unreadable");
           return;
         }
         if (!res.ok) throw new Error("HTTP " + res.status);
@@ -1176,7 +1180,7 @@ export default defineComponent({
 
             <!-- macOS -->
             <div :style="pRow('macos')">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0; color:var(--text-muted)">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0; color:var(--fg3)">
                 <rect x="2" y="1" width="12" height="9" rx="1"/>
                 <path d="M0 12.5h16"/><path d="M5 12.5l1 2h4l1-2"/>
               </svg>
@@ -1193,7 +1197,7 @@ export default defineComponent({
 
             <!-- iOS -->
             <div :style="pRow('ios')">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" style="flex-shrink:0; color:var(--text-muted)">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" style="flex-shrink:0; color:var(--fg3)">
                 <rect x="4" y="1" width="8" height="14" rx="2"/>
                 <circle cx="8" cy="12.5" r="0.8" fill="currentColor" stroke="none"/>
               </svg>
@@ -1209,7 +1213,7 @@ export default defineComponent({
 
             <!-- Windows -->
             <div :style="pRow('windows')">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0; color:var(--text-muted)">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0; color:var(--fg3)">
                 <rect x="1" y="2" width="14" height="10" rx="1"/>
                 <line x1="8" y1="12" x2="8" y2="14.5"/>
                 <line x1="5" y1="14.5" x2="11" y2="14.5"/>
@@ -1223,7 +1227,7 @@ export default defineComponent({
 
             <!-- Android -->
             <div :style="pRow('android')">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0; color:var(--text-muted)">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0; color:var(--fg3)">
                 <rect x="3" y="3" width="10" height="12" rx="2"/>
                 <circle cx="8" cy="4.5" r="0.8" fill="currentColor" stroke="none"/>
                 <line x1="5.5" y1="1.5" x2="4.5" y2="3"/>
@@ -1238,7 +1242,7 @@ export default defineComponent({
 
             <!-- Linux -->
             <div :style="pRow('linux')">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0; color:var(--text-muted)">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0; color:var(--fg3)">
                 <rect x="1" y="2" width="14" height="12" rx="1"/>
                 <polyline points="4,7 7,10 4,13"/>
                 <line x1="8.5" y1="13" x2="12" y2="13"/>
@@ -1247,11 +1251,11 @@ export default defineComponent({
               <span v-if="detectedPlatform==='linux'" style="font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:0.08em; color:var(--accent); padding:1px 6px; border:1px solid var(--accent); border-radius:var(--radius-sm)">{{ t('myaccess.setup_detected') }}</span>
               <div style="display:flex; flex-direction:column; gap:var(--space-2); margin-left:auto">
                 <div style="display:flex; align-items:center; gap:var(--space-2)">
-                  <code style="font-family:var(--font-mono); font-size:var(--text-sm); background:var(--surface-raised); padding:2px 8px; border-radius:var(--radius-sm)">sudo apt install wireguard</code>
+                  <code style="font-family:var(--font-mono); font-size:var(--text-sm); background:var(--surface-2); padding:2px 8px; border-radius:var(--radius-sm)">sudo apt install wireguard</code>
                   <button type="button" class="btn btn-ghost btn-sm" @click="copyCmd('sudo apt install wireguard', 'apt')">{{ copiedCmd === 'apt' ? t('myaccess.setup_copied') : t('myaccess.setup_copy') }}</button>
                 </div>
                 <div style="display:flex; align-items:center; gap:var(--space-2)">
-                  <code style="font-family:var(--font-mono); font-size:var(--text-sm); background:var(--surface-raised); padding:2px 8px; border-radius:var(--radius-sm)">sudo dnf install wireguard-tools</code>
+                  <code style="font-family:var(--font-mono); font-size:var(--text-sm); background:var(--surface-2); padding:2px 8px; border-radius:var(--radius-sm)">sudo dnf install wireguard-tools</code>
                   <button type="button" class="btn btn-ghost btn-sm" @click="copyCmd('sudo dnf install wireguard-tools', 'dnf')">{{ copiedCmd === 'dnf' ? t('myaccess.setup_copied') : t('myaccess.setup_copy') }}</button>
                 </div>
               </div>
@@ -1323,8 +1327,8 @@ export default defineComponent({
             </div>
           </td>
           <td class="mono">
-            {{ p.assignedIp }}
-            <div v-if="p.dnsFqdn" class="muted" style="font-size: var(--text-xs)">{{ p.dnsFqdn }}</div>
+            {{ p.assignedIp || p.assignedIpv6 }}
+            <div v-if="p.dnsFqdn" class="muted" style="font-family: var(--font-mono); font-size: var(--text-xs)">{{ p.dnsFqdn }}</div>
           </td>
           <td v-if="edgeHubsEnabled" class="muted">{{ p.edgeHubName || t('myaccess.hub_central') }}</td>
           <td>
@@ -1458,7 +1462,7 @@ export default defineComponent({
                         :title="viewAsUserId ? t('myaccess.rsv_preview_disabled') : null"
                         @click="requestReservation(p)">{{ t('myaccess.rsv_request') }}</button>
               </template>
-              <span v-if="rsvError[p.id]" style="font-size:var(--text-xs);color:var(--danger)">{{ rsvError[p.id] }}</span>
+              <span v-if="rsvError[p.id]" style="font-size:var(--text-xs);color:var(--danger-fg)">{{ rsvError[p.id] }}</span>
             </div>
             <div class="myaccess-ports">
               <span v-if="r.grantedPorts.length === 0" style="font-size:var(--text-xs);color:var(--fg3)">{{ t('myaccess.no_ports') }}</span>
@@ -1684,8 +1688,10 @@ export default defineComponent({
         <TopologyDiagram v-else portal
             :sites="topology.sites"
             :resources="topology.resources"
+            :live-peers="topology.livePeers"
             :resource-overflow="topology.resourceOverflow"
-            :hub-label="topology.hubLabel" />
+            :hub-label="topology.hubLabel"
+            :edge-hubs="topology.edgeHubs" />
       </template>
 
       <!-- Geo map: same component/data as above, just the other of the two
@@ -1985,7 +1991,7 @@ export default defineComponent({
             <div>
               <div class="field" style="margin-bottom: var(--space-3)">
                 <label>{{ t('peer.field_ip_key') }}</label>
-                <div class="mono" style="font-size: var(--text-sm)">{{ secret.peer?.assignedIp }}</div>
+                <div class="mono" style="font-size: var(--text-sm)">{{ secret.peer?.assignedIp || secret.peer?.assignedIpv6 }}</div>
                 <div class="mono" style="font-size: var(--text-xs); color: var(--fg3); word-break: break-all">
                   {{ secret.peer?.publicKey }}
                 </div>
@@ -2073,7 +2079,7 @@ export default defineComponent({
         </span>
         <span v-if="rdpStatus === 'connecting'" class="muted" style="font-size: var(--text-xs)">{{ t('myaccess.rdp_connecting') }}</span>
         <span v-else-if="rdpStatus === 'disconnected'" class="muted" style="font-size: var(--text-xs)">{{ t('myaccess.rdp_disconnected') }}</span>
-        <span v-else-if="rdpStatus === 'error'" style="color: var(--danger); font-size: var(--text-xs)">{{ rdpError }}</span>
+        <span v-else-if="rdpStatus === 'error'" style="color: var(--danger-fg); font-size: var(--text-xs)">{{ rdpError }}</span>
         <button class="btn btn-ghost btn-sm rdp-close-btn" @click="closeRdpOverlay">{{ t('myaccess.btn_disconnect') }}</button>
       </div>
       <canvas ref="rdpCanvas" class="rdp-canvas" tabindex="0"></canvas>

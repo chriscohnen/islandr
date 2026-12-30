@@ -500,7 +500,7 @@ export default defineComponent({
               {{ t(data.topology.sites.length === 1 ? 'dashboard.topology_sites' : 'dashboard.topology_sites_p', { n: data.topology.sites.length }) }}
               · {{ t(data.topology.resources.length === 1 ? 'dashboard.topology_res' : 'dashboard.topology_res_p', { n: data.topology.resources.length }) }}
               <span v-if="!liveMode && data.topology.livePeers.length > 0">{{ t('dashboard.topology_live', { n: data.topology.livePeers.length }) }}</span>
-              <span v-if="liveMode && livePeers.length > 0" style="color: var(--status-ok)">● {{ livePeers.length }} {{ t('dashboard.live_connected') }}</span>
+              <span v-if="liveMode && livePeers.length > 0" style="color: var(--success-fg)">● {{ livePeers.length }} {{ t('dashboard.live_connected') }}</span>
             </div>
             <button class="btn btn-sm" :class="liveMode ? 'btn-primary' : 'btn-ghost'" @click="toggleLive"
                     style="display: inline-flex; align-items: center; gap: 4px">
@@ -525,7 +525,7 @@ export default defineComponent({
 
           <!-- Live peer list — only shown when liveMode is active -->
           <div v-if="liveMode" style="margin-top: var(--space-4); border-top: 1px solid var(--border); padding-top: var(--space-3)">
-            <div v-if="liveError" class="muted" style="font-size: var(--text-sm); color: var(--status-warn)">{{ liveError }}</div>
+            <div v-if="liveError" class="muted" style="font-size: var(--text-sm); color: var(--warning-fg)">{{ liveError }}</div>
             <div v-else-if="livePeers.length === 0" class="muted" style="font-size: var(--text-sm)">{{ t('dashboard.live_empty') }}</div>
             <table v-else class="table" style="font-size: var(--text-sm)">
               <thead>
@@ -544,7 +544,7 @@ export default defineComponent({
                     <span v-if="p.name">{{ p.name }}</span>
                     <span v-else class="muted mono" style="font-size:11px">{{ p.publicKey.slice(0,16) }}…</span>
                   </td>
-                  <td class="mono">{{ p.assignedIp || '—' }}</td>
+                  <td class="mono">{{ p.assignedIp || p.assignedIpv6 || '—' }}</td>
                   <td class="mono" style="font-size:11px">{{ p.endpoint || '—' }}</td>
                   <td class="muted">{{ relativeTime(p.lastHandshake) }}</td>
                   <td class="mono muted">{{ formatBytes(p.rxBytes) }}</td>
@@ -613,7 +613,7 @@ export default defineComponent({
             <tbody>
               <tr v-for="p in data.recentPeers" :key="p.id">
                 <td>{{ p.name }}</td>
-                <td class="mono muted" style="font-size: var(--text-xs)">{{ p.assignedIp }}</td>
+                <td class="mono muted" style="font-size: var(--text-xs)">{{ p.assignedIp || p.assignedIpv6 }}</td>
                 <!-- Site peers have no owner; the API sends null rather than a label. -->
                 <td style="font-size: var(--text-sm)">{{ p.userName || '—' }}</td>
                 <td>

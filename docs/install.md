@@ -79,6 +79,10 @@ The directory holds a preshared key for the moment one `wg` call needs it,
 because on Ubuntu 26.04 that is the only place `wg` may read one from
 ([ADR-0034](adr/0034-preshared-key-files-under-etc-wireguard.md)).
 
+This order is for the native install. Behind the
+[host proxy](#5-enforce-in-production-unix-socket-proxy) a container enforces
+from its first start.
+
 1. **Install.** Firewall writes are paused on a fresh database, so no nftables
    table is applied and no peer is touched. Existing peers keep working.
 2. **Import your peers** — Peers → *Import from wg0*. Until a peer is imported,
@@ -212,6 +216,8 @@ docker run --rm -v <volume-name-from-above>:/from -v /var/lib/islandr:/to alpine
 ```
 
 The generated `inet islandr` table hooks the host's `forward` chain, but only to police traffic actually entering or leaving via the WireGuard interface — anything else is accepted immediately and left to the rest of the host/other tables. So enforcement is safe to enable on a host that also runs other containers or services; it does not lock down forwarding for traffic unrelated to WireGuard.
+
+**Attaching the proxy starts enforcement at once.** There is no paused state as on a native install, and the settings do not offer one. On a host whose WireGuard interface already carries peers, those that Islandr does not know stay connected but lose forwarding until you have imported them (Peers → *Import from wg0*) and given them access. Reading the interface needs the proxy too, so this cannot be done beforehand; pick a quiet moment.
 
 **c. Verify.** In the admin console, **Settings → Enforcement** shows *Socket proxy — active* and the "enforcement unavailable" banner is gone. Any configuration built while degraded is reconciled and applied automatically once the proxy connects.
 
@@ -408,9 +414,10 @@ Add it to cron for a daily run:
 0 3 * * * root DB_PATH=/var/lib/islandr/data/islandr.db /opt/islandr/backup.sh
 ```
 
-The database contains OIDC client secrets — encrypted at rest only if `ISLANDR_ENCRYPTION_KEY` is
-set (step 5 above). Backups inherit that same sensitivity: written `0600`, owned by the DB file's
-owner. The script only handles local rotation — for off-host retention, `rsync`/`scp` the `.gz`
+The database contains OIDC client secrets as they are. Stored device keys and the Entra certificate's
+key are encrypted if `ISLANDR_ENCRYPTION_KEY` is set (step 5 above), and a copy restored on another
+server needs that same key to read them. Backups inherit that sensitivity: written `0600`, owned by
+the DB file's owner. The script only handles local rotation — for off-host retention, `rsync`/`scp` the `.gz`
 output elsewhere, or point `restic backup` at the destination directory instead.
 
 ---
@@ -619,6 +626,32 @@ sudo rm /usr/local/libexec/islandr-wg
 sudo visudo -c -f /etc/sudoers.d/islandr     # must say: parsed OK
 sudo systemctl restart islandr
 ```
+
+## Adding an encryption key to a hub that has none
+
+`setup-hub.sh` and the Compose example set `ISLANDR_ENCRYPTION_KEY` from the start. On a hub without
+one, the backup page says so. Without it, the access to your backup bucket, the backup key, the TLS
+key and similar secrets are readable in the database, so anyone with a copy of that file has them.
+
+On a native hub:
+
+```bash
+sudo grep -q '^ISLANDR_ENCRYPTION_KEY=.' /etc/default/islandr || \
+  echo "ISLANDR_ENCRYPTION_KEY=$(openssl rand -base64 32)" | sudo tee -a /etc/default/islandr >/dev/null
+sudo systemctl restart islandr
+sudo journalctl -u islandr --since "2 min ago" | grep -i encrypt
+```
+
+In a container install, add the line to `.env` and run `docker compose up -d`.
+
+At that start Islandr also encrypts what is already stored, and the log says how many values it was.
+Device keys are included if private key retention is set to `encrypted`; with `plaintext`, change the
+setting. Client secrets of identity providers and webhook secrets stay readable, with or without a key.
+
+**Keep a copy of the key away from the hub**, next to the backup key. Without it the encrypted values
+cannot be read again, and would have to be entered anew.
+
+---
 
 ## Upgrading
 

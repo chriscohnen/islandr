@@ -21,10 +21,6 @@ jobs:
           java-version: "25"
           cache: gradle
 
-      # The frontend has no build step (ADR-0002), so a broken inline template
-      # is only discovered when a user opens the page. Uses the runner's
-      # preinstalled Node and the Vue build already vendored in the repo —
-      # nothing is installed, so this adds no dependency to attack.
       # The wrapper fetches the Gradle distribution from services.gradle.org on
       # any cache miss, and a miss is guaranteed on every release: Actions caches
       # are branch-scoped, so main cannot read the release branch's caches and its
@@ -42,8 +38,16 @@ jobs:
           echo "::error::could not fetch the Gradle distribution after 3 attempts"
           exit 1
 
+      # The frontend has no build step (ADR-0002), so a broken inline template
+      # is only discovered when a user opens the page. Uses the runner's
+      # preinstalled Node and the Vue build already vendored in the repo —
+      # nothing is installed, so this adds no dependency to attack.
       - name: Check Vue templates
         run: node scripts/check-templates.mjs
+
+      # The frontend's own logic, with Node's built-in test runner.
+      - name: Run frontend tests
+        run: node --test scripts/*.test.mjs
 
       # THIRD-PARTY-NOTICES.txt is generated from the runtime dependencies and
       # committed (ship-licence-notices). Regenerating it here catches both a

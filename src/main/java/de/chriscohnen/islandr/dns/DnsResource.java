@@ -1,7 +1,6 @@
 package de.chriscohnen.islandr.dns;
 
 import de.chriscohnen.islandr.auth.Auth;
-import de.chriscohnen.islandr.peer.IpSubnet;
 import de.chriscohnen.islandr.settings.SettingsService;
 import jakarta.inject.Inject;
 import jakarta.validation.Valid;
@@ -50,9 +49,8 @@ public class DnsResource {
             boolean tcpRunning,
             String zone,
             java.util.List<String> upstreams,
-            // Null when wgSubnet itself can't be parsed (shouldn't happen —
-            // @ValidCidr-enforced on save — but conf generation elsewhere
-            // already treats this as a "don't crash on it" case, so this does too).
+            // The hub's tunnel address devices ask, IPv4 where it has one. Null when
+            // no subnet can be parsed (validated on save, but a page must not fail over it).
             String bindAddress,
             int port,
             long resolvableCount,
@@ -68,8 +66,14 @@ public class DnsResource {
             boolean dnsResolveAllResourcesAndPeers,
             // "SPLIT" | "FULL" — the split-tunnel hint on the DNS page only
             // concerns split-tunnel peers, so the page needs to know.
-            String tunnelMode
+            String tunnelMode,
+            // Every address the resolver should answer on, IPv4 first, and whether it does.
+            java.util.List<ListenAddress> listeners
     ) {}
+
+    /** {@code listening} is false when the address could not be bound: the interface lacks it, or
+     *  the port is taken. Devices that were given this address then get no answer. */
+    public record ListenAddress(String address, boolean listening) {}
 
     @GET
     @Path("/status")
@@ -77,19 +81,13 @@ public class DnsResource {
         Auth.requireAdmin(ctx);
         var s = settingsSvc.get();
         var cfg = queryHandler.currentConfig();
-        String bindAddress = null;
-        if (s.wgSubnet != null && !s.wgSubnet.isBlank()) {
-            try {
-                bindAddress = IpSubnet.parse(s.wgSubnet).networkAddress();
-            } catch (RuntimeException ignored) {
-                // unparseable wgSubnet — leave bindAddress null, same
-                // fail-safe DnsResolverService itself applies
-            }
-        }
+        java.util.List<ListenAddress> listeners = cfg.listenAddresses().stream()
+                .map(a -> new ListenAddress(a, resolverSvc.isListeningOn(a))).toList();
         java.util.List<DnsQueryHandler.ResolvableName> names = queryHandler.resolvableNames();
         return new StatusResponse(
                 s.dnsResolverEnabled, resolverSvc.isRunning(), resolverSvc.isTcpRunning(), cfg.zone(), cfg.upstreams(),
-                bindAddress, port, names.size(), names, s.dnsResolveAllResourcesAndPeers, s.tunnelMode);
+                listeners.isEmpty() ? null : listeners.get(0).address(), port, names.size(), names,
+                s.dnsResolveAllResourcesAndPeers, s.tunnelMode, listeners);
     }
 
     /** {@code sourceIp}, when set, switches the lookup from the forgiving

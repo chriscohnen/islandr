@@ -37,6 +37,7 @@ class EntraAccountSyncTest {
     @Inject EntraCertificateService certificates;
 
     private final List<String> created = new ArrayList<>();
+    private boolean enabledBefore;
 
     @BeforeEach
     void setUp() {
@@ -49,6 +50,8 @@ class EntraAccountSyncTest {
             p.tenantId = TENANT;
             p.clientId = "client";
             p.clientSecret = "secret";
+            enabledBefore = p.enabled;
+            p.enabled = true;
             p.syncAccountStatus = true;
             p.syncIntervalMinutes = 5;
             p.lastSyncAt = null;
@@ -65,6 +68,7 @@ class EntraAccountSyncTest {
         QuarkusTransaction.requiringNew().run(() -> {
             OidcProvider p = OidcProvider.findById(OidcProvider.MICROSOFT);
             p.syncAccountStatus = false;
+            p.enabled = enabledBefore;
             p.tenantId = null;
             p.clientId = null;
             p.clientSecret = null;
@@ -296,6 +300,20 @@ class EntraAccountSyncTest {
         assertThat(sync.run()).isNull();
         assertThat(sync.due(java.time.Instant.now())).isFalse();
         assertThat(FakeHttpFetcher.calls).isEmpty();
+    }
+
+    /** After a move to another provider, closing the old Entra accounts must not switch people off here. */
+    @Test
+    void onceMicrosoftIsNoLongerTheActiveProvider_nothingRuns() {
+        String user = linkedUser("oid-a");
+        graphAnswers(Map.of(user, blocked()));
+        QuarkusTransaction.requiringNew().run(() ->
+                ((OidcProvider) OidcProvider.findById(OidcProvider.MICROSOFT)).enabled = false);
+
+        assertThat(sync.run()).isNull();
+        assertThat(sync.due(java.time.Instant.now())).isFalse();
+        assertThat(FakeHttpFetcher.calls).isEmpty();
+        assertThat(enabled(user)).isTrue();
     }
 
     @Test

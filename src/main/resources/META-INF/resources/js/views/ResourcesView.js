@@ -956,7 +956,8 @@ export default defineComponent({
           // override — e.g. pre-configuring a site while enforcement is degraded (Docker
           // socket proxy not yet wired up), ahead of a native-instance rollout, where the
           // handshake timestamp is meaningless and they want to check reachability directly.
-          if (res.status === 409 && !force && body.includes("not connected")) {
+          // The same goes for a gateway at an edge hub, if the admin linked the hubs themselves.
+          if (res.status === 409 && !force && (body.includes("not connected") || body.includes("edge hub"))) {
             this.scanCanForce = true;
           }
           throw new Error(body || "HTTP " + res.status);
@@ -1321,7 +1322,7 @@ export default defineComponent({
                     {{ t('resources.field_all_ports') }}
                   </label>
                   <input v-if="!portForm.allPorts" class="input mono" type="number" min="1" max="65535" v-model="portForm.port" :required="!portForm.allPorts" placeholder="22" style="width: 100px; margin-top: var(--space-1)" />
-                  <span v-else class="mono" style="display: inline-block; padding: 6px 10px; background: var(--surface2); border-radius: var(--radius-sm); font-size: var(--text-xs); margin-top: var(--space-1)">{{ t('resources.port_all') }}</span>
+                  <span v-else class="mono" style="display: inline-block; padding: 6px 10px; background: var(--surface-2); border-radius: var(--radius-sm); font-size: var(--text-xs); margin-top: var(--space-1)">{{ t('resources.port_all') }}</span>
                 </div>
                 <div v-if="!portForm.allPorts" class="field" style="margin: 0">
                   <label>bis Port (opt.)</label>
@@ -1800,7 +1801,7 @@ export default defineComponent({
                     <td class="mono">
                       {{ h.ip }}
                       <span v-if="h.alreadyRegistered" class="muted" style="font-size: var(--text-xs)"> · {{ t('discovery.registered') }}</span>
-                      <div v-if="h.hostname" class="muted" style="font-size: var(--text-xs)">{{ h.hostname }}</div>
+                      <div v-if="h.hostname" class="muted" style="font-family: var(--font-mono); font-size: var(--text-xs)">{{ h.hostname }}</div>
                     </td>
                     <td class="mono" style="font-size: var(--text-xs)">{{ h.openPorts.length ? h.openPorts.join(', ') : '—' }}</td>
                     <td>

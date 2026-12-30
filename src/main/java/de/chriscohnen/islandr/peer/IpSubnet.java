@@ -159,6 +159,21 @@ public final class IpSubnet {
         };
     }
 
+    /**
+     * An IPv6 address in its canonical spelling (RFC 5952), the one {@code wg} and {@code nft} print;
+     * anything else unchanged. The same address has many spellings, and comparing the text of two
+     * would let it be given out twice.
+     */
+    public static String canonicalAddress(String ip) {
+        if (!de.chriscohnen.islandr.validation.IpLiteral.isV6(ip)) return ip;
+        try {
+            InetAddress a = InetAddress.getByName(ip);
+            return a instanceof Inet6Address ? toRfc5952(a.getAddress()) : ip;
+        } catch (UnknownHostException e) {
+            return ip;
+        }
+    }
+
     private static String intToAddr(BigInteger val, int byteLen) {
         byte[] raw = val.toByteArray();
         byte[] padded = new byte[byteLen];

@@ -135,4 +135,45 @@ class ConfigImportValidationTest {
 
         assertThat(text).doesNotContain("flush ruleset").doesNotContain("x\" }");
     }
+
+    // ── BR-049: a hub has a tunnel subnet, also after a restore ──
+
+    private ConfigExportDto.Export settingsWith(String subnet, String subnet6) {
+        Map<String, Object> row = new java.util.LinkedHashMap<>(
+                QuarkusTransaction.requiringNew().call(() -> tables.dump(false)).get("settings").get(0));
+        row.put("wg_subnet", subnet);
+        row.put("wg_subnet6", subnet6);
+        return fileWith("settings", row);
+    }
+
+    private static String subnets() {
+        return QuarkusTransaction.requiringNew().call(() -> {
+            var s = de.chriscohnen.islandr.settings.Settings.<de.chriscohnen.islandr.settings.Settings>findById(
+                    de.chriscohnen.islandr.settings.Settings.SINGLETON_ID);
+            return s.wgSubnet + " " + s.wgSubnet6;
+        });
+    }
+
+    @Test
+    void settingsWithoutAnyTunnelSubnetRefuseTheImport() {
+        String before = subnets();
+        for (String none : new String[] {null, ""}) {
+            ConfigExportDto.Export file = settingsWith(none, none);
+            assertThatThrownBy(() -> QuarkusTransaction.requiringNew().run(() -> configService.importConfig(file)))
+                    .isInstanceOf(BadRequestException.class).hasMessageContaining("subnet");
+        }
+        assertThat(subnets()).isEqualTo(before);
+    }
+
+    @Test
+    void aHubWithoutIpv4IsRestoredAsOne() {
+        ConfigExportDto.Export before = fileWith("settings", new java.util.LinkedHashMap<>(
+                QuarkusTransaction.requiringNew().call(() -> tables.dump(true)).get("settings").get(0)));
+        try {
+            QuarkusTransaction.requiringNew().run(() -> configService.importConfig(settingsWith(null, "fd49::/64")));
+            assertThat(subnets()).isEqualTo("null fd49::/64");
+        } finally {
+            QuarkusTransaction.requiringNew().run(() -> configService.importConfig(before));
+        }
+    }
 }

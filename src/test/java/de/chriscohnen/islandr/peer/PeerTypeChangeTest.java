@@ -25,7 +25,7 @@ class PeerTypeChangeTest {
     private Peer imported(String type, String cidrs) {
         String pk = "TYPECHG" + UUID.randomUUID().toString().replace("-", "").substring(0, 19) + "AAAAAAAAAAAAAAAA=";
         peers.wgImport(List.of(new PeerDto.WgImportEntry(pk, "p-" + pk.substring(7, 13),
-                nextFreeIp(), null, type, cidrs)));
+                nextFreeIp(), null, null, type, cidrs)));
         return Peer.find("publicKey", pk).firstResult();
     }
 

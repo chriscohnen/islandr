@@ -10,11 +10,24 @@ package de.chriscohnen.islandr.acme;
  */
 public class AcmeException extends RuntimeException {
 
+    /** The HTTP status the ACME server answered with; 0 when the failure is not such an answer. */
+    private final int httpStatus;
+
     public AcmeException(String message) {
+        this(message, 0);
+    }
+
+    public AcmeException(String message, int httpStatus) {
         super(message);
+        this.httpStatus = httpStatus;
     }
 
     public AcmeException(String message, Throwable cause) {
         super(message, cause);
+        this.httpStatus = 0;
+    }
+
+    public int httpStatus() {
+        return httpStatus;
     }
 }

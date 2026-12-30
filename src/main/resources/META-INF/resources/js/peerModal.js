@@ -34,7 +34,7 @@ export const peerModalMixin = {
       // the form values so we can decide whether to nudge the secret modal
       // afterwards (IP / CIDR change means the client needs a new .conf).
       editPeerId: null,
-      editOriginalIp: null,
+      editOriginalIps: "",
       editOriginalCidrs: null,
       editPeerPublicKey: null,
       editMtu: null,
@@ -58,13 +58,14 @@ export const peerModalMixin = {
       editScheduleError: null,
 
       newPeer: { name: "", assignedIp: "", assignedIpv6: "" },
+      hubWithoutIpv4: false,
       // Peer kind: "client" (single device) or "site" (gateway exposing a
       // downstream network — see PRD §7).
       peerType: "client",
       deviceType: "laptop",
       // peer-hub-assignment (ADR-I-0003): which hub this peer will dial in at.
       // "" = the central hub, which has no row in edge_hubs and is therefore
-      // the empty option rather than an id. Only ever sent for client peers.
+      // the empty option rather than an id.
       edgeHubId: "",
       // Loaded here rather than taken from the host view: every other list the
       // modal needs (users) the host already had: this one it did not, and a
@@ -85,6 +86,9 @@ export const peerModalMixin = {
       // peer-hub-move-to-edge: the edge an already-central peer should be sent
       // to on save. "" = leave it at the central hub.
       editMoveToHub: "",
+      // The networks behind this gateway: they move with it, so the dialog names
+      // them before anyone saves. null = could not be loaded.
+      editGatewayNetworks: [],
       editPeerRef: null,
       // Geocoding — meaningful for type='site' only (physical gateway device location).
       siteLat: "",
@@ -115,6 +119,13 @@ export const peerModalMixin = {
       secretApplyError: null,
       copyState: "idle",
     };
+  },
+  computed: {
+    /** Where a device may be put. An edge that is switched off is not offered any more, but the
+     *  devices already there stay, so `edgeHubs` keeps it: their hub still needs its name. */
+    offeredEdgeHubs() {
+      return this.edgeHubs.filter((e) => e.enabled !== false);
+    },
   },
   // Mixin lifecycle hooks merge with the host view's own (Vue calls both),
   // so this covers PeersView and UsersView from one place.
@@ -148,9 +159,21 @@ export const peerModalMixin = {
       try {
         const res = await fetch("/api/v1/edge-hubs");
         const list = res.ok ? await res.json() : [];
-        this.edgeHubs = Array.isArray(list) ? list.filter((e) => e.enabled !== false) : [];
+        this.edgeHubs = Array.isArray(list) ? list : [];
       } catch {
         this.edgeHubs = [];
+      }
+    },
+
+    async loadGatewayNetworks(peerId) {
+      this.editGatewayNetworks = [];
+      try {
+        const res = await fetch("/api/v1/sites");
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const names = (await res.json()).filter((s) => s.gatewayPeerId === peerId).map((s) => s.name);
+        if (this.editPeerId === peerId) this.editGatewayNetworks = names;
+      } catch {
+        if (this.editPeerId === peerId) this.editGatewayNetworks = null;
       }
     },
 
@@ -200,6 +223,8 @@ export const peerModalMixin = {
             this.newPeer.assignedIp = body.assignedIp || "";
           }
         }
+        // 412 = no IPv4 subnet in the settings: no address to type in either.
+        this.hubWithoutIpv4 = res.status === 412;
       } catch {
         // ignore — admin types it manually
       }
@@ -218,19 +243,22 @@ export const peerModalMixin = {
       }
     },
 
+    // A peer needs one address at least, and that may be the IPv6 one (BR-048).
+    hasPeerAddress() {
+      return !!(this.newPeer.assignedIp.trim() || this.newPeer.assignedIpv6.trim());
+    },
+
     async submitCreatePeer() {
-      if (!this.newPeer.name || !this.newPeer.assignedIp) return;
+      if (!this.newPeer.name || !this.hasPeerAddress()) return;
       if (this.peerType !== 'site' && !this.modalUserId) return;
 
       const payload = {
         name: this.newPeer.name,
-        assignedIp: this.newPeer.assignedIp,
-        assignedIpv6: this.newPeer.assignedIpv6 && this.newPeer.assignedIpv6.trim() ? this.newPeer.assignedIpv6.trim() : null,
+        assignedIp: this.newPeer.assignedIp.trim(),
+        assignedIpv6: this.newPeer.assignedIpv6.trim() || null,
         type: this.peerType,
         deviceType: this.peerType === "client" ? this.deviceType : null,
-        // Site peers are refused server-side; send null rather than relying on
-        // the selector being hidden.
-        edgeHubId: this.peerType === "client" ? (this.edgeHubId || null) : null,
+        edgeHubId: this.edgeHubId || null,
         generatePresharedKey: this.generatePresharedKey,
       };
       if (this.peerType === "site") {
@@ -317,13 +345,14 @@ export const peerModalMixin = {
       this.modalUserId = peer.userId ?? null;
       this.editOriginalUserId = peer.userId ?? null;
       this.editPeerId = peer.id;
-      this.editOriginalIp = peer.assignedIp;
+      this.editOriginalIps = [peer.assignedIp || "", peer.assignedIpv6 || ""].join();
       this.editOriginalCidrs = peer.siteAllowedCidrs || null;
       this.editOriginalType = peer.type || "client";
       // Leer für einen Peer am Zentral-Hub: dann ist nichts zu erklären, und
       // das Feld bleibt weg statt „Zentral-Hub (nicht änderbar)" zu zeigen.
       this.editHubLabel = this.edgeHubName(peer.edgeHubId);
       this.editMoveToHub = "";
+      if (!peer.edgeHubId) this.loadGatewayNetworks(peer.id);
       // peers-actions-in-dialog: the row only carries "edit" and "QR/.conf"
       // now; disabling and deleting live in here and need the peer itself.
       this.editPeerRef = peer;
@@ -331,7 +360,7 @@ export const peerModalMixin = {
       this.editPeerKeyRotatedAt = peer.keyRotatedAt || null;
       this.editPeerPskRotatedAt = peer.pskRotatedAt || null;
       this.keyRotateArmed = false;
-      this.newPeer = { name: peer.name, assignedIp: peer.assignedIp, assignedIpv6: peer.assignedIpv6 || "" };
+      this.newPeer = { name: peer.name, assignedIp: peer.assignedIp || "", assignedIpv6: peer.assignedIpv6 || "" };
       this.peerType = peer.type || "client";
       this.deviceType = peer.deviceType || "laptop";
       this.isRoadwarrior = !!peer.isRoadwarrior;
@@ -388,12 +417,13 @@ export const peerModalMixin = {
     },
 
     async submitEditPeer() {
-      if (!this.newPeer.name || !this.newPeer.assignedIp || !this.editPeerId) return;
+      if (!this.newPeer.name || !this.hasPeerAddress() || !this.editPeerId) return;
 
       const payload = {
         name: this.newPeer.name,
-        assignedIp: this.newPeer.assignedIp,
-        assignedIpv6: this.newPeer.assignedIpv6 && this.newPeer.assignedIpv6.trim() ? this.newPeer.assignedIpv6.trim() : null,
+        // "" removes the IPv4 address; leaving the field out would keep it.
+        assignedIp: this.newPeer.assignedIp.trim(),
+        assignedIpv6: this.newPeer.assignedIpv6.trim() || null,
         deviceType: this.peerType === "client" ? (this.deviceType || null) : null,
         isRoadwarrior: this.isRoadwarrior,
         presharedKeyAction: this.pskAction || null,
@@ -418,7 +448,7 @@ export const peerModalMixin = {
       // peer-hub-move-to-edge: only sent when an edge was actually picked. A
       // peer that already dials an edge never reaches this field, and the
       // server refuses that direction regardless.
-      if (this.peerType === "client" && this.editMoveToHub) {
+      if (this.editMoveToHub) {
         payload.edgeHubId = this.editMoveToHub;
       }
       if (this.peerType === "site") {
@@ -434,7 +464,7 @@ export const peerModalMixin = {
 
       // Did anything wire-relevant change? If so we'll auto-open the secret
       // view after persist so the admin can hand the updated .conf to the user.
-      const ipChanged = this.newPeer.assignedIp !== this.editOriginalIp;
+      const ipChanged = [this.newPeer.assignedIp.trim(), this.newPeer.assignedIpv6.trim()].join() !== this.editOriginalIps;
       const normalisedCidrs = this.peerType === "site"
           ? this.siteAllowedCidrs.trim().replace(/\s*,\s*/g, ", ")
           : null;
@@ -443,7 +473,7 @@ export const peerModalMixin = {
       // A move changes the whole [Peer] block — endpoint, server key, routed
       // networks, resolver — so the device needs its configuration again, the
       // same reason an address change reshows it.
-      const hubChanged = this.peerType === "client" && !!this.editMoveToHub;
+      const hubChanged = !!this.editMoveToHub;
       const shouldReshow = ipChanged || cidrsChanged || pskChanged || hubChanged;
 
       this.creatingPeer = true;
@@ -526,6 +556,10 @@ export const peerModalMixin = {
       this.error = null;
       try {
         const res = await fetch("/api/v1/peers/" + peerId + "/conf");
+        if (res.status === 409) {
+          this.error = t("peer.err_key_unreadable");
+          return;
+        }
         if (!res.ok) throw new Error("HTTP " + res.status);
         this.modalUserId = userId;
         this.secret = await res.json();
@@ -602,7 +636,7 @@ export const peerModalMixin = {
       this.peerError = null;
       this.copyState = "idle";
       this.editPeerId = null;
-      this.editOriginalIp = null;
+      this.editOriginalIps = "";
       this.editOriginalCidrs = null;
       this.editPeerPublicKey = null;
       this.keyRotateArmed = false;
@@ -741,13 +775,13 @@ export const peerModalTemplate = `
             </div>
           </div>
 
-          <div v-if="peerType === 'client' && edgeHubs.length > 0" class="field" style="margin-bottom: var(--space-4)">
+          <div v-if="offeredEdgeHubs.length > 0" class="field" style="margin-bottom: var(--space-4)">
             <label for="peerEdgeHub">{{ t('peer.field_hub') }}</label>
             <select id="peerEdgeHub" class="input" v-model="edgeHubId">
               <option value="">{{ t('peer.hub_central') }}</option>
-              <option v-for="e in edgeHubs" :key="e.id" :value="e.id">{{ e.name }}</option>
+              <option v-for="e in offeredEdgeHubs" :key="e.id" :value="e.id">{{ e.name }}</option>
             </select>
-            <div class="field-hint">{{ t('peer.field_hub_hint') }}</div>
+            <div class="field-hint">{{ peerType === 'site' ? t('peer.field_hub_hint_site') : t('peer.field_hub_hint') }}</div>
           </div>
 
           <div class="field" style="margin-bottom: var(--space-4)">
@@ -756,16 +790,16 @@ export const peerModalTemplate = `
             <div class="field-hint">{{ t('peer.field_name_hint') }}</div>
           </div>
 
-          <div class="field" style="margin-bottom: var(--space-4)">
+          <div v-if="!hubWithoutIpv4" class="field" style="margin-bottom: var(--space-4)">
             <label for="peerIp">{{ t('peer.field_ip') }}</label>
-            <input id="peerIp" class="input mono" v-model="newPeer.assignedIp" required placeholder="10.8.0.20" />
+            <input id="peerIp" class="input mono" v-model="newPeer.assignedIp" :required="!newPeer.assignedIpv6.trim()" placeholder="10.8.0.20" />
             <div class="field-hint">{{ t('peer.field_ip_hint') }}</div>
           </div>
 
           <div class="field" style="margin-bottom: var(--space-4)">
             <label for="peerIpv6">{{ t('peer.field_ipv6') }}</label>
-            <input id="peerIpv6" class="input mono" v-model="newPeer.assignedIpv6" placeholder="fd11::3" />
-            <div class="field-hint">{{ t('peer.field_ipv6_hint') }}</div>
+            <input id="peerIpv6" class="input mono" v-model="newPeer.assignedIpv6" :required="hubWithoutIpv4" placeholder="fd11::3" />
+            <div class="field-hint">{{ t(hubWithoutIpv4 ? 'peer.field_ipv6_hint_only' : 'peer.field_ipv6_hint') }}</div>
           </div>
 
           <div v-if="peerType === 'site'" class="field" style="margin-bottom: var(--space-5)">
@@ -887,21 +921,27 @@ export const peerModalTemplate = `
                the hub cannot revoke it there, so offering the move would
                promise something it cannot keep. A central peer may be sent to
                an edge, which is the direction an admin reaches for first. -->
-          <div v-if="peerType === 'client' && editHubLabel" class="field" style="margin-bottom: var(--space-4)">
+          <div v-if="editHubLabel" class="field" style="margin-bottom: var(--space-4)">
             <label>{{ t('peer.field_hub') }}</label>
             <input class="input" :value="editHubLabel" readonly />
             <div class="field-hint">{{ t('peer.field_hub_fixed_hint') }}</div>
           </div>
-          <div v-else-if="peerType === 'client' && edgeHubs.length > 0" class="field" style="margin-bottom: var(--space-4)">
+          <div v-else-if="offeredEdgeHubs.length > 0" class="field" style="margin-bottom: var(--space-4)">
             <label for="peerEditHub">{{ t('peer.field_hub') }}</label>
             <select id="peerEditHub" class="select" v-model="editMoveToHub">
               <option value="">{{ t('peer.hub_central') }}</option>
-              <option v-for="e in edgeHubs" :key="e.id" :value="e.id">{{ e.name }}</option>
+              <option v-for="e in offeredEdgeHubs" :key="e.id" :value="e.id">{{ e.name }}</option>
             </select>
-            <div class="field-hint">{{ t('peer.field_hub_move_hint') }}</div>
+            <div class="field-hint">{{ peerType === 'site' ? t('peer.field_hub_move_hint_site') : t('peer.field_hub_move_hint') }}</div>
           </div>
-          <div v-if="peerType === 'client' && editMoveToHub" class="callout callout-warning" style="margin-bottom: var(--space-4)">
-            {{ t('peer.hub_move_warning', { name: edgeHubName(editMoveToHub) }) }}
+          <div v-if="editMoveToHub" class="callout callout-warning" style="margin-bottom: var(--space-4)">
+            <div>
+              <div>{{ t(peerType === 'site' ? 'peer.hub_move_warning_site' : 'peer.hub_move_warning', { name: edgeHubName(editMoveToHub) }) }}</div>
+              <div v-if="editGatewayNetworks === null" style="margin-top: var(--space-2)">{{ t('peer.hub_move_networks_unknown') }}</div>
+              <div v-else-if="editGatewayNetworks.length" style="margin-top: var(--space-2)">
+                {{ t('peer.hub_move_networks', { networks: editGatewayNetworks.join(', ') }) }}
+              </div>
+            </div>
           </div>
 
           <div v-if="peerType === 'client' && modalUserId !== editOriginalUserId"
@@ -941,7 +981,7 @@ export const peerModalTemplate = `
 
           <div class="field" style="margin-bottom: var(--space-4)">
             <label for="editIp">{{ t('peer.field_ip') }}</label>
-            <input id="editIp" class="input mono" v-model="newPeer.assignedIp" required />
+            <input id="editIp" class="input mono" v-model="newPeer.assignedIp" :required="!newPeer.assignedIpv6.trim()" />
             <div class="field-hint">{{ t('peer.field_ip_hint_edit') }}</div>
           </div>
 
@@ -1190,7 +1230,8 @@ export const peerModalTemplate = `
           <div>
             <div class="field" style="margin-bottom: var(--space-3)">
               <label>{{ t('peer.field_ip_key') }}</label>
-              <div class="mono" style="font-size: var(--text-sm)">{{ secret.peer?.assignedIp }}</div>
+              <div v-if="secret.peer?.assignedIp" class="mono" style="font-size: var(--text-sm)">{{ secret.peer.assignedIp }}</div>
+              <div v-if="secret.peer?.assignedIpv6" class="mono" style="font-size: var(--text-sm)">{{ secret.peer.assignedIpv6 }}</div>
               <div class="mono" style="font-size: var(--text-xs); color: var(--fg3); word-break: break-all">
                 {{ secret.peer?.publicKey }}
               </div>

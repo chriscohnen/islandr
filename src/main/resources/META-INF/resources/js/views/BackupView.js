@@ -3,6 +3,7 @@ import { Icon } from "/js/Icons.js";
 import { t, locale, formatDate } from "/js/i18n.js";
 import { confirmDialog } from "/js/confirmDialog.js";
 import { onEscape } from "/js/keyboard.js";
+import { unreadableNames } from "/js/unreadableSecrets.js";
 
 // Backups to an S3-compatible bucket (backup-s3): the bucket, a backup key the
 // admin writes down, "back up now", and a restore that works on a freshly
@@ -181,6 +182,10 @@ export default defineComponent({
         this.listBusy = false;
       }
     },
+    unreadableText(counts) {
+      const what = unreadableNames(counts, t);
+      return what && t(this.status && !this.status.secretsEncrypted ? "backup.unreadable_no_key" : "backup.unreadable_other_key", { what });
+    },
     async restore() {
       if (!this.selected || !this.restoreKey.trim()) return;
       if (!await confirmDialog(t("backup.confirm_restore"))) return;
@@ -194,6 +199,8 @@ export default defineComponent({
         if (!res.ok) { this.restoreError = await this.fail(res); return; }
         this.restoreResult = await res.json();
         this.restoreKey = "";
+        // It appears below the button, which is already at the foot of the page: what cannot be read must not go unseen.
+        this.$nextTick(() => this.$refs.restoreOutcome?.scrollIntoView({ block: "end" }));
       } catch (e) {
         this.restoreError = String(e);
       } finally {
@@ -382,9 +389,14 @@ export default defineComponent({
             </div>
           </template>
           <div v-if="restoreError" class="callout callout-warning" style="margin-top: var(--space-3)">{{ restoreError }}</div>
-          <div v-if="restoreResult" class="callout callout-ok" style="margin-top: var(--space-3)">
-            <Icon name="check" :size="13" />
-            {{ t('backup.restore_done', { users: restoreResult.users, peers: restoreResult.peers, sites: restoreResult.sites, resources: restoreResult.resources }) }}
+          <div v-if="restoreResult" ref="restoreOutcome">
+            <div class="callout callout-ok" style="margin-top: var(--space-3)">
+              <Icon name="check" :size="13" />
+              {{ t('backup.restore_done', { users: restoreResult.users, peers: restoreResult.peers, sites: restoreResult.sites, resources: restoreResult.resources }) }}
+            </div>
+            <div v-if="unreadableText(restoreResult.unreadable)" class="callout callout-warning" style="margin-top: var(--space-3)">
+              {{ unreadableText(restoreResult.unreadable) }}
+            </div>
           </div>
         </div>
       </template>

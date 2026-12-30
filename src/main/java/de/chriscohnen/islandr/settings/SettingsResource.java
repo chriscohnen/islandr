@@ -45,6 +45,7 @@ public class SettingsResource {
     @Inject AcmeService acmeSvc;
     @Inject DnsResolverService dnsResolverSvc;
     @Inject de.chriscohnen.islandr.firewall.WanInterface wanIface;
+    @Inject de.chriscohnen.islandr.firewall.WritePause firewallPause;
     @Inject de.chriscohnen.islandr.firewall.RulesetService rulesets;
 
     @org.eclipse.microprofile.config.inject.ConfigProperty(name = "islandr.wg.interface")
@@ -363,7 +364,8 @@ public class SettingsResource {
                 hubCertSvc.currentFingerprint(s),
                 hubCertSvc.namesOutOfDate(s),
                 String.join(", ", hubCertSvc.hubNames(s)),
-                wanIface.detected());
+                wanIface.detected(),
+                firewallPause.supported());
     }
 
     /** Recomputes the client {@code AllowedIPs} preview from unsaved form values,
@@ -384,7 +386,9 @@ public class SettingsResource {
         String effectiveAllowedIpsMode = (allowedIpsMode == null || allowedIpsMode.isBlank()) ? s.allowedIpsMode : allowedIpsMode;
         String effectiveManualValue = (wgClientAllowedIps == null) ? s.wgClientAllowedIps : wgClientAllowedIps;
 
-        java.util.List<String> siteCidrs = de.chriscohnen.islandr.acl.Site.clientRoutedCidrs();
+        // Without an IPv4 subnet no IPv4 network is routed (BR-050), so none is counted or suggested for either.
+        java.util.List<String> siteCidrs = de.chriscohnen.islandr.acl.Site.clientRoutedCidrs().stream()
+                .filter(c -> s.hubIp4() != null || c.contains(":")).toList();
         String preview = de.chriscohnen.islandr.peer.AllowedIpsCalculator.compute(
                 effectiveTunnelMode, effectiveAllowedIpsMode, effectiveManualValue,
                 s.wgSubnet, s.wgSubnet6, splitSupernet, siteCidrs,
@@ -496,6 +500,18 @@ public class SettingsResource {
         AuthContext actor = Auth.requireAdmin(ctx);
         Settings after = settings.updateGoogleWorkspace(body == null
                 ? new SettingsDto.GoogleWorkspaceRequest(null, null) : body, actor.principal());
+        return googleWorkspaceChanged(actor, after);
+    }
+
+    @DELETE
+    @Path("/google-workspace")
+    @Consumes(MediaType.WILDCARD)
+    public SettingsDto.Response removeGoogleWorkspace(@Context ContainerRequestContext ctx) {
+        AuthContext actor = Auth.requireAdmin(ctx);
+        return googleWorkspaceChanged(actor, settings.removeGoogleWorkspace(actor.principal()));
+    }
+
+    private SettingsDto.Response googleWorkspaceChanged(AuthContext actor, Settings after) {
         audit.logUpdate(actor.principal(), "settings.google_ws_update", "Settings:singleton",
                 null, java.util.Map.of("googleWsConfigured", after.googleWsServiceAccountJson != null));
         return toResponse(after);
@@ -504,6 +520,7 @@ public class SettingsResource {
     private static Map<String, Object> settingsSnapshot(Settings s) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("wgSubnet", s.wgSubnet);
+        m.put("wgSubnet6", s.wgSubnet6);
         m.put("wgServerPublicKey", s.wgServerPublicKey);
         m.put("wgServerEndpoint", s.wgServerEndpoint);
         m.put("wgClientAllowedIps", s.wgClientAllowedIps);

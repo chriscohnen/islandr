@@ -337,12 +337,16 @@ paths:
   /edge/{id}/plan:
     get:
       operationId: getEdgePlan
-      summary: The peers this edge is to serve
+      summary: What this edge is to serve
       description: >
-        Peers attached to this edge (`peers.edge_hub_id`) that are enabled, with public
-        key and tunnel addresses. Preshared keys are not included — only `hasPresharedKey`;
-        read them from `/edge/{id}/psks`. `serial` stays the same while the peer list is
-        unchanged and rises when it changes. Requires `plan:read` bound to this edge.
+        The enabled peers attached to this edge, devices and site gateways, and who of them
+        reaches what there. `flows` is an ordered list: the first flow that matches a new
+        connection decides, and what no flow names is denied. A `deny` stands ahead of the
+        wider `allow` it cuts into, so the order must be kept. Every address in `peers` and
+        `flows` lies in `networks` or `tunnelSubnets`. Preshared keys are not included — only
+        `hasPresharedKey`; read them from `/edge/{id}/psks`. `serial` stays the same while
+        nothing but `generatedAt` differs and rises when anything changes. Refuse a
+        `planVersion` you do not know. Requires `plan:read` bound to this edge.
       tags: [edge]
       parameters:
         - name: id
@@ -352,7 +356,7 @@ paths:
             type: string
       responses:
         "200":
-          description: The plan, format version 1 (peers only).
+          description: The plan, format version 2.
           content:
             application/json:
               schema:
@@ -753,7 +757,7 @@ components:
     EdgePlanResponse:
       type: object
       properties:
-        planVersion: { type: integer, example: 1 }
+        planVersion: { type: integer, example: 2 }
         serial: { type: integer }
         generatedAt: { type: string, format: date-time }
         edge:
@@ -761,6 +765,14 @@ components:
           properties:
             id: { type: string }
             name: { type: string }
+        networks:
+          type: array
+          description: Networks this edge serves — those of its sites and those behind its gateways.
+          items: { type: string, example: 10.30.0.0/24 }
+        tunnelSubnets:
+          type: array
+          description: Where the peers' own addresses come from.
+          items: { type: string, example: 10.8.0.0/24 }
         peers:
           type: array
           items:
@@ -771,8 +783,35 @@ components:
               publicKey: { type: string }
               allowedIps:
                 type: array
+                description: The peer's own addresses; for a site gateway also the networks behind it.
                 items: { type: string }
               hasPresharedKey: { type: boolean }
+        flows:
+          type: array
+          items:
+            $ref: "#/components/schemas/EdgePlanFlow"
+
+    EdgePlanFlow:
+      type: object
+      required: [action, family, src, dst, proto, comment]
+      properties:
+        action: { type: string, enum: [allow, deny] }
+        family: { type: integer, enum: [4, 6] }
+        src: { type: string, description: An address or a network., example: 10.8.0.17 }
+        dst: { type: string, description: An address or a network., example: 10.30.0.5 }
+        proto:
+          type: string
+          enum: [tcp, udp, icmp, any]
+          description: >
+            `icmp` is an echo request only (ICMPv6 for family 6); `any` is every protocol, ICMP included.
+        ports:
+          type: array
+          description: Left out when every port is meant. Only with `tcp` and `udp`.
+          items:
+            oneOf:
+              - { type: integer, example: 443 }
+              - { type: string, example: 8000-8010 }
+        comment: { type: string, description: Why the flow exists, for people. }
 
     EdgePskResponse:
       type: object
@@ -799,9 +838,9 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/EdgePeerSample"
-        planSerial: { type: integer, nullable: true, description: Serial of the plan the agent last fetched. }
+        planSerial: { type: integer, nullable: true, description: Serial of the plan the edge last fetched. }
         appliedAt: { type: string, format: date-time, nullable: true }
-        planRejected: { type: string, nullable: true, maxLength: 500, description: Why the agent refused the plan; omit when it applied. }
+        planRejected: { type: string, nullable: true, maxLength: 500, description: Why the edge refused the plan; omit when it applied. }
         skippedPeers: { type: integer, nullable: true, minimum: 0 }
         agentVersion: { type: string, nullable: true, maxLength: 64 }
 

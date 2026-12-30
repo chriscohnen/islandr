@@ -20,6 +20,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriBuilder;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -30,6 +31,7 @@ public class SiteResource {
 
     @Inject SiteService sites;
     @Inject AuditService audit;
+    @Inject DeletionAudit deletions;
     @Inject RulesetService rulesets;
 
     @GET
@@ -114,8 +116,10 @@ public class SiteResource {
                         "edgeHubId", after.edgeHubId == null ? "" : after.edgeHubId,
                         "kind", after.kind));
         // The ranges are rule text for every kind of network: an external one is masqueraded by
-        // them, and a whole-network grant opens exactly them.
-        if (wasExternal != after.isExternal() || !cidrsBefore.equals(after.allCidrs())) {
+        // them, and a whole-network grant opens exactly them. The gateway decides whether this hub
+        // renders the network's site-direct grants at all.
+        if (wasExternal != after.isExternal() || !cidrsBefore.equals(after.allCidrs())
+                || !beforeMap.get("gatewayPeerId").equals(after.gatewayPeerId == null ? "" : after.gatewayPeerId)) {
             rulesets.recomputeFromHook();
         }
         return sites.toResponse(after, (int) Resource.count("siteId", id));
@@ -126,9 +130,11 @@ public class SiteResource {
     public Response delete(@Context ContainerRequestContext ctx, @PathParam("id") String id) {
         AuthContext a = Auth.requireAdmin(ctx);
         Site before = sites.get(id);
-        Map<String, Object> beforeMap = Map.of(
-                "name", before.name, "cidr", before.cidr,
-                "description", before.description == null ? "" : before.description);
+        Map<String, Object> beforeMap = new LinkedHashMap<>();
+        beforeMap.put("name", before.name);
+        beforeMap.put("cidr", before.cidr);
+        beforeMap.put("description", before.description == null ? "" : before.description);
+        beforeMap.putAll(deletions.ofSite(id));
         sites.delete(id);
         audit.logDelete(a.principal(), "site.delete", "Site:" + before.name + " (" + id + ")", beforeMap);
         // Cascade kills the network grants; their rules need to vanish too.

@@ -28,7 +28,13 @@ export default defineComponent({
   async mounted() {
     await Promise.all([this.load(), this.loadPeers()]);
   },
-  computed: { _lang() { return locale.current; } },
+  computed: {
+    _lang() { return locale.current; },
+    /** Addresses devices are told to ask, but nobody answers there. */
+    silentAddresses() {
+      return (this.status?.listeners || []).filter((l) => !l.listening).map((l) => l.address);
+    },
+  },
   methods: {
     t(key, vars) { return t(key, vars); },
     async load() {
@@ -63,7 +69,7 @@ export default defineComponent({
         const body = { name: this.lookupName.trim() };
         if (this.lookupType !== "auto") body.type = this.lookupType;
         if (this.lookupAsPeerIp) body.sourceIp = this.lookupAsPeerIp;
-        this.lookupResultAsPeer = this.peers.find((p) => p.assignedIp === this.lookupAsPeerIp) || null;
+        this.lookupResultAsPeer = this.peers.find((p) => (p.assignedIp || p.assignedIpv6) === this.lookupAsPeerIp) || null;
         const res = await fetch("/api/v1/dns/lookup", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -77,17 +83,19 @@ export default defineComponent({
         this.lookingUp = false;
       }
     },
+    withPort(address) { return (address.includes(":") ? "[" + address + "]" : address) + ":" + this.status.port; },
     /** A name the test field can look up: "*.nas.zone" becomes "app.nas.zone". */
     exampleName(fqdn) { return fqdn.replace(/^\*\./, "app."); },
     statusBadge() {
       if (!this.status) return "badge-neutral";
       if (!this.status.enabled) return "badge-neutral";
-      return this.status.running ? "badge-success" : "badge-warning";
+      return this.status.running && !this.silentAddresses.length ? "badge-success" : "badge-warning";
     },
     statusLabel() {
       if (!this.status) return "";
       if (!this.status.enabled) return t("dns.status_off");
       if (!this.status.running) return t("dns.status_blocked");
+      if (this.silentAddresses.length) return t("dns.status_partial");
       return this.status.tcpRunning ? t("dns.status_active") : t("dns.status_active_udp_only");
     },
   },
@@ -116,6 +124,10 @@ export default defineComponent({
         <div>{{ t('dns.tcp_blocked_hint', { port: status.port }) }}</div>
       </div>
 
+      <div v-if="status.running && silentAddresses.length" class="callout callout-warning" style="margin-bottom: var(--space-4)">
+        <div>{{ t('dns.silent_address_hint', { addresses: silentAddresses.join(', ') }) }}</div>
+      </div>
+
       <div v-if="status.enabled && status.tunnelMode !== 'FULL'" class="callout callout-info" style="margin-bottom: var(--space-4)">
         <div>{{ t('dns.split_tunnel_hint', { zone: status.zone, ip: status.bindAddress }) }}
           <a href="https://github.com/chriscohnen/islandr/blob/main/docs/install/dns-clients.md"
@@ -135,7 +147,11 @@ export default defineComponent({
           </div>
           <div>
             <div class="section-label" style="color: var(--fg3); margin-bottom: var(--space-2)">{{ t('dns.bind_address') }}</div>
-            <div class="mono" style="font-size: var(--text-sm)">{{ status.bindAddress ? (status.bindAddress + ':' + status.port) : '—' }}</div>
+            <div v-if="!status.listeners.length" class="mono" style="font-size: var(--text-sm)">—</div>
+            <div v-for="l in status.listeners" :key="l.address" style="font-size: var(--text-sm)">
+              <span class="mono" style="overflow-wrap: anywhere">{{ withPort(l.address) }}</span>
+              <span v-if="status.running && !l.listening" style="color: var(--warning-fg)"> — {{ t('dns.address_silent') }}</span>
+            </div>
           </div>
           <div>
             <div class="section-label" style="color: var(--fg3); margin-bottom: var(--space-2)">{{ t('dns.resolvable_count') }}</div>
@@ -189,7 +205,7 @@ export default defineComponent({
             <label for="dnsLookupAsPeer">{{ t('dns.lookup_as_peer_label') }}</label>
             <select id="dnsLookupAsPeer" class="select" v-model="lookupAsPeerIp" :title="t('dns.lookup_as_peer_hint')">
               <option value="">{{ t('dns.lookup_as_peer_none') }}</option>
-              <option v-for="p in peers" :key="p.id" :value="p.assignedIp">{{ p.name }} — {{ p.assignedIp }}</option>
+              <option v-for="p in peers" :key="p.id" :value="p.assignedIp || p.assignedIpv6">{{ p.name }} — {{ p.assignedIp || p.assignedIpv6 }}</option>
             </select>
           </div>
           <button type="submit" class="btn btn-secondary" :disabled="lookingUp || !lookupName.trim()">
@@ -203,8 +219,8 @@ export default defineComponent({
           <div v-if="lookupResult.result === 'answer'" class="callout callout-success">
             <div>
               <div v-if="lookupResult.nameKind === 'reverse'">{{ t('dns.lookup_result_reverse', { ip: lookupResult.ip }) }}</div>
-              <div v-else>{{ t('dns.lookup_result_answer', { ip: lookupResult.ip }) }}</div>
-              <div v-if="lookupResult.ip6" class="mono" style="font-size: var(--text-sm); margin-top: 2px">{{ t('dns.lookup_result_answer_ip6', { ip: lookupResult.ip6 }) }}</div>
+              <div v-else>{{ t('dns.lookup_result_answer', { ip: lookupResult.ip || lookupResult.ip6 }) }}</div>
+              <div v-if="lookupResult.ip && lookupResult.ip6" class="mono" style="font-size: var(--text-sm); margin-top: 2px">{{ t('dns.lookup_result_answer_ip6', { ip: lookupResult.ip6 }) }}</div>
               <div class="mono" style="font-size: var(--text-sm); margin-top: 2px; opacity: 0.85">{{ lookupResult.fqdn }}</div>
               <div v-if="lookupResult.names && lookupResult.names.length > 1" style="font-size: var(--text-xs); margin-top: var(--space-2); opacity: 0.85">
                 {{ t('dns.lookup_result_all_names') }}

@@ -82,7 +82,7 @@ class EdgePlanPeersTest {
         given().header("Authorization", "Bearer " + key(chile, ApiKeyScope.PLAN_READ))
                 .when().get("/api/external/v1/edge/" + chile.id + "/plan")
                 .then().statusCode(200)
-                .body("planVersion", is(1))
+                .body("planVersion", is(2))
                 .body("edge.id", is(chile.id))
                 .body("peers", hasSize(1))
                 .body("peers[0].id", is(mine))

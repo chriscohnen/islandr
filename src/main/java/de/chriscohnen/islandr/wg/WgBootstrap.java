@@ -1,8 +1,8 @@
 package de.chriscohnen.islandr.wg;
 
+import de.chriscohnen.islandr.firewall.WritePause;
 import de.chriscohnen.islandr.peer.PeerService;
 import de.chriscohnen.islandr.proxy.ProxyMode;
-import de.chriscohnen.islandr.settings.SettingsService;
 import io.quarkus.runtime.StartupEvent;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
@@ -41,7 +41,7 @@ public class WgBootstrap {
     @Inject WgAdapter wg;
     @Inject ProxyMode proxyMode;
     @Inject PeerService peers;
-    @Inject SettingsService settingsSvc;
+    @Inject WritePause pause;
 
     @ConfigProperty(name = "islandr.wg.interface") String wgInterface;
 
@@ -88,7 +88,7 @@ public class WgBootstrap {
         // DryRunWgAdapter would swallow the writes anyway, but then the log
         // would claim N peers were re-applied when nothing reached the kernel.
         // Say what actually happened instead.
-        if (settingsSvc.get().firewallDryRun) {
+        if (pause.active()) {
             LOG.info("wg boot repush skipped — firewall writes are paused (dry-run)");
             return;
         }

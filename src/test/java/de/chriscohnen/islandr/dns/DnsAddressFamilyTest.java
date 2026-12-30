@@ -7,6 +7,7 @@ import de.chriscohnen.islandr.acl.Site;
 import de.chriscohnen.islandr.peer.Peer;
 import de.chriscohnen.islandr.settings.Settings;
 import de.chriscohnen.islandr.user.User;
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -27,6 +28,7 @@ class DnsAddressFamilyTest {
 
     @Inject DnsQueryHandler handler;
     @Inject ResourceService resources;
+    @Inject DnsResolverService resolver;
 
     @BeforeEach
     @AfterEach
@@ -101,6 +103,35 @@ class DnsAddressFamilyTest {
         var a = (DnsQueryHandler.Resolution.Answer) handler.resolveForAdminPreview(fqdn);
 
         assertThat(a.ip6()).isEqualTo(p.assignedIpv6);
+    }
+
+    /** BR-048: over the wire, because "no IPv4" must be NODATA for an A question — not a missing name,
+     *  which would make a client give up on the AAAA question too, and never the loopback address. */
+    @Test
+    void peerWithoutIpv4_hasNoDataForA_andItsAddressForAaaa() throws Exception {
+        String x = UUID.randomUUID().toString().substring(0, 8);
+        String fqdn = QuarkusTransaction.requiringNew().call(() -> {
+            Settings s = Settings.findById(Settings.SINGLETON_ID);
+            s.dnsResolverEnabled = true;
+            s.dnsResolverZone = ZONE;
+            s.dnsResolveAllResourcesAndPeers = true;
+            Peer p = Peer.createNew(null, "v6alone-" + x, ("KEYw" + x).repeat(6).substring(0, 43) + "=", null);
+            p.assignedIpv6 = "fd98:1::5";
+            p.persist();
+            return handler.peerDnsFqdns(List.of(p)).get(p.id);
+        });
+        try {
+            byte[] a = resolver.handle(DnsWireFormatTest.rawQuery(7, true, fqdn, DnsWireFormat.TYPE_A), "10.8.0.99");
+            assertThat(a[3] & 0x0f).as("rcode").isZero();
+            assertThat(a[7]).as("answers").isZero();
+
+            byte[] aaaa = resolver.handle(DnsWireFormatTest.rawQuery(8, true, fqdn, DnsWireFormat.TYPE_AAAA), "10.8.0.99");
+            assertThat(aaaa[7]).as("answers").isEqualTo((byte) 1);
+            assertThat(java.util.Arrays.copyOfRange(aaaa, aaaa.length - 16, aaaa.length))
+                    .isEqualTo(DnsResolverService.addressFor(DnsWireFormat.TYPE_AAAA, null, "fd98:1::5"));
+        } finally {
+            QuarkusTransaction.requiringNew().run(() -> Peer.delete("name", "v6alone-" + x));
+        }
     }
 
     @Test

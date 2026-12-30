@@ -107,10 +107,11 @@ The key is stored encrypted in the database when an `ISLANDR_ENCRYPTION_KEY` is 
 one it is stored as it is, as the client secret is.
 
 Both certificates and their keys are part of Islandr's backup, which is encrypted with the
-backup key. A hub restored from it signs in again without anything being uploaded to Entra,
-provided it has the same `ISLANDR_ENCRYPTION_KEY`: a key sealed with another one cannot be
-read, and you would generate a new certificate and upload it. A configuration export made
-without private keys leaves the certificate out altogether.
+backup key. A hub restored from it signs in again without anything being uploaded to Entra.
+From a backup made before 1.9.0 it does so only with the same `ISLANDR_ENCRYPTION_KEY`;
+otherwise Islandr says that it cannot read the certificate, and you generate a new one and
+upload it. The same holds for a configuration export with private keys. One without them
+leaves the certificate out altogether.
 
 ## Admin consent
 
@@ -160,8 +161,9 @@ the devices they already have keep tunnelling until someone disables them in
 Islandr as well. The account status sync closes that gap: on the Identity page,
 tick **Take the account status from Entra ID**.
 
-Islandr then asks Microsoft Graph every 5 minutes (5 to 60 are possible) whether
-each enabled, Microsoft-linked person is still enabled in Entra. A blocked or
+While Entra ID is the active provider, Islandr then asks Microsoft Graph every 5
+minutes (5 to 60 are possible) whether each enabled, Microsoft-linked person is
+still enabled in Entra. A blocked or
 deleted account is disabled here with its devices, the same way a manual disable
 works; the audit log shows it as `user.disable` with `via: entra-sync`, and the
 `user.disabled` webhook fires.

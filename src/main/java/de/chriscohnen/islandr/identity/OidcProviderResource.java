@@ -29,7 +29,8 @@ public class OidcProviderResource {
     @Inject OidcProviderService svc;
     @Inject AuditService audit;
     @Inject MicrosoftConfigCheck msCheck;
-    @Inject EntraAccountSync accountSync;
+    @Inject EntraAccountSync entraSync;
+    @Inject GoogleAccountSync googleSync;
 
     @GET
     public List<OidcProviderDto.Response> listAll(@Context ContainerRequestContext ctx) {
@@ -120,22 +121,22 @@ public class OidcProviderResource {
     }
 
     /**
-     * Runs the Entra account-status comparison now instead of waiting for the interval
-     * (entra-auto-disable), so an admin can see it work right after switching it on. Answers 409
-     * while the sync is off or lacks tenant, client ID or secret.
+     * Runs the account-status comparison now instead of waiting for the interval (BR-056), so an
+     * admin can see it work right after switching it on. Answers 409 while it is off or lacks what
+     * it needs to ask the provider.
      */
     @POST
     @Path("/{key}/sync")
     @Consumes(MediaType.WILDCARD)
-    public EntraAccountSync.Result sync(@Context ContainerRequestContext ctx, @PathParam("key") String key) {
+    public AccountSync.Result sync(@Context ContainerRequestContext ctx, @PathParam("key") String key) {
         AuthContext actor = Auth.requireAdmin(ctx);
-        if (!OidcProvider.MICROSOFT.equals(svc.get(key).providerKey)) {
-            throw new jakarta.ws.rs.BadRequestException("the account sync is only available for the microsoft provider");
-        }
-        EntraAccountSync.Result result = accountSync.run();
+        boolean microsoft = svc.get(key).isMicrosoft();
+        AccountSync.Result result = (microsoft ? entraSync : googleSync).run();
         if (result == null) {
-            throw new jakarta.ws.rs.WebApplicationException(
-                    "the account sync is off or incomplete", jakarta.ws.rs.core.Response.Status.CONFLICT);
+            String needs = microsoft ? "tenant, client ID and a credential" : "the service account of the Google Workspace import";
+            throw new jakarta.ws.rs.WebApplicationException(jakarta.ws.rs.core.Response
+                    .status(jakarta.ws.rs.core.Response.Status.CONFLICT).type(MediaType.TEXT_PLAIN)
+                    .entity("the account sync is off, " + key + " is not the active provider, or this is missing: " + needs).build());
         }
         audit.logEvent(actor.principal(), "oidc_provider.sync", "OidcProvider:" + key, Map.of(
                 "providerKey", key, "result", result.status(), "disabled", String.valueOf(result.disabled())));

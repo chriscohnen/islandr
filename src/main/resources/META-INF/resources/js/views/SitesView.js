@@ -64,6 +64,11 @@ export default defineComponent({
       if (!p || !p.siteAllowedCidrs) return [];
       return p.siteAllowedCidrs.split(",").map((s) => s.trim()).filter(Boolean);
     },
+    // A network is where its gateway dials in, so with a gateway at an edge hub
+    // there is nothing to choose.
+    gatewayEdgeHubId() {
+      return this.edgeHubOfGateway(this.form.gatewayPeerId);
+    },
     // Never written into form.subdomain automatically — placeholder/accept-chip
     // only, same "suggestion, not silent" pattern as the Resource DNS-name field.
     subdomainSuggestion() {
@@ -231,6 +236,14 @@ export default defineComponent({
         this.loading = false;
       }
     },
+    edgeHubOfGateway(peerId) {
+      const p = peerId && this.peers.find((x) => x.id === peerId);
+      return (p && p.edgeHubId) || "";
+    },
+    edgeHubName(id) {
+      const hub = this.edgeHubs.find((h) => h.id === id);
+      return hub ? hub.name : id;
+    },
     openCreate() {
       this.modal = "create";
       this.editId = null;
@@ -247,7 +260,8 @@ export default defineComponent({
         gatewayPeerId: site.gatewayPeerId || "",
         subdomain: site.subdomain || "",
         dnsServerIp: site.dnsServerIp || "",
-        edgeHubId: site.edgeHubId || "",
+        // Not when it came from the gateway: picking a central gateway must not leave it behind.
+        edgeHubId: this.edgeHubOfGateway(site.gatewayPeerId) ? "" : (site.edgeHubId || ""),
         kind: site.kind || "internal",
         extraCidrs: (site.cidrs || []).slice(1),
       };
@@ -289,7 +303,7 @@ export default defineComponent({
             // An external site has neither — the backend refuses both, so a
             // value left over from switching the kind must not be sent along.
             gatewayPeerId: this.form.kind === "external" ? null : (this.form.gatewayPeerId || null),
-            edgeHubId: this.form.kind === "external" ? null : (this.form.edgeHubId || null),
+            edgeHubId: this.form.kind === "external" ? null : (this.gatewayEdgeHubId || this.form.edgeHubId || null),
             // Further ranges exist for external networks only (site-multi-cidr).
             extraCidrs: this.form.kind === "external"
               ? this.form.extraCidrs.map((c) => c.trim()).filter((c) => c) : [],
@@ -401,14 +415,14 @@ export default defineComponent({
             <span v-if="s.cidrs && s.cidrs.length > 1" class="badge badge-neutral" style="margin-left: var(--space-2); font-family: var(--font-sans)"
                   :title="s.cidrs.join(', ')">+{{ s.cidrs.length - 1 }}</span>
             <span v-if="s.outsideSplitSupernet" :title="t('sites.warn_outside_supernet')"
-                  style="display:inline-flex; align-items:center; gap:4px; color:var(--status-warn); font-family:var(--font-sans); font-size:var(--text-xs); font-weight:500; margin-left:var(--space-2)">
+                  style="display:inline-flex; align-items:center; gap:4px; color:var(--warning-fg); font-family:var(--font-sans); font-size:var(--text-xs); font-weight:500; margin-left:var(--space-2)">
               {{ t('sites.warn_outside_supernet_short') }}
             </span>
           </td>
           <td>
             <span v-if="s.kind === 'external' || !s.gatewayPeerId" class="muted">—</span>
             <span v-else style="display:inline-flex;align-items:center;gap:var(--space-2)">
-              <span :style="s.gatewayOnline ? 'color:var(--status-ok)' : 'color:var(--fg3)'"
+              <span :style="s.gatewayOnline ? 'color:var(--success-fg)' : 'color:var(--fg3)'"
                     style="font-size:10px">{{ s.gatewayOnline ? '●' : '○' }}</span>
               <span>{{ s.gatewayPeerName || s.gatewayPeerId }}</span>
             </span>
@@ -581,7 +595,7 @@ export default defineComponent({
               <label for="siteGateway">{{ t('sites.field_gateway') }}</label>
               <select id="siteGateway" class="select" v-model="form.gatewayPeerId">
                 <option value="">{{ t('sites.field_gateway_none') }}</option>
-                <option v-for="p in peers" :key="p.id" :value="p.id">{{ p.name }} ({{ p.assignedIp }})</option>
+                <option v-for="p in peers" :key="p.id" :value="p.id">{{ p.name }} ({{ p.assignedIp || p.assignedIpv6 }})</option>
               </select>
               <div v-if="peers.length === 0" class="field-hint">
                 {{ t('sites.field_gateway_empty') }}
@@ -623,11 +637,17 @@ export default defineComponent({
             </div>
             <div v-if="edgeHubs.length && form.kind !== 'external'" class="field" style="margin-top: var(--space-4)">
               <label for="siteEdgeHub">{{ t('sites.field_edge_hub') }}</label>
-              <select id="siteEdgeHub" class="select" v-model="form.edgeHubId">
-                <option value="">{{ t('sites.field_edge_hub_none') }}</option>
-                <option v-for="h in edgeHubs" :key="h.id" :value="h.id">{{ h.name }}</option>
-              </select>
-              <div class="field-hint">{{ t('sites.field_edge_hub_hint') }}</div>
+              <template v-if="gatewayEdgeHubId">
+                <input id="siteEdgeHub" class="input" :value="edgeHubName(gatewayEdgeHubId)" readonly />
+                <div class="field-hint">{{ t('sites.field_edge_hub_follows') }}</div>
+              </template>
+              <template v-else>
+                <select id="siteEdgeHub" class="select" v-model="form.edgeHubId">
+                  <option value="">{{ t('sites.field_edge_hub_none') }}</option>
+                  <option v-for="h in edgeHubs" :key="h.id" :value="h.id">{{ h.name }}</option>
+                </select>
+                <div class="field-hint">{{ t('sites.field_edge_hub_hint') }}</div>
+              </template>
             </div>
           </div>
           <div class="modal-footer">

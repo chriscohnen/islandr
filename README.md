@@ -76,7 +76,9 @@ What that means in practice, both ways round:
 - **Installing on a hub that already runs WireGuard changes nothing.** Existing
   peers keep working. Islandr starts with firewall writes paused, so nothing is
   enforced until you switch it on deliberately — import your peers first, and
-  the Admin Console warns you if any are still unknown when you do.
+  the Admin Console warns you if any are still unknown when you do. This is the
+  native install; a container behind the host proxy
+  [enforces from its first start](docs/install.md#5-enforce-in-production-unix-socket-proxy).
 - **Peers Islandr manages are kernel state,** so the peer set depends on the
   service running. It re-applies its own peers at startup and repairs the same
   drift within one poller tick.
@@ -164,7 +166,7 @@ The current version and everything each release changed are in the [CHANGELOG](C
 
 Planned work lives in the [issue tracker](https://github.com/chriscohnen/islandr/issues) — a 👍 or a comment there is how you shape priority. The direction is on the [roadmap page](https://islandr-gateway.net/architecture/master/roadmap/).
 
-**Edge hubs** (a second hub at a distant site that keeps its traffic local) are modelled since 1.2.0 but the software at the edge does not exist yet, so they are not something to deploy.
+**Edge hubs** (a second hub at a distant site that keeps its traffic local) need software at the edge that is not part of Islandr; the interface is [documented](src/main/resources/META-INF/resources/api/openapi.yml).
 
 **What 1.0 promises:** not that the software is finished, but that upgrading stops being an event. Semantic versioning covers the external API, the `ISLANDR_*` variables, forward-only database migrations and the install and update scripts — see [ADR-0033](docs/adr/0033-what-1-0-promises.md).
 
@@ -175,6 +177,7 @@ Planned work lives in the [issue tracker](https://github.com/chriscohnen/islandr
 - [docs/install/manual.md](docs/install/manual.md) — the same install written out step by step, for a host that is not a fresh Debian/Ubuntu VPS
 - [docs/install/hardening.md](docs/install/hardening.md) — why the systemd unit and sudoers file look the way they do
 - [docs/install/identity-microsoft365.md](docs/install/identity-microsoft365.md) — registering the Entra ID app, the permissions Islandr needs, and the setup errors that do not name their cause
+- [docs/install/identity-google-workspace.md](docs/install/identity-google-workspace.md) — reading the Google Workspace directory, for importing people and for switching off whoever Google suspends
 - [docs/install/dns-clients.md](docs/install/dns-clients.md) — reaching the internal zone from a client, the split-tunnel DNS field that fails silently, and what to check when a name does not resolve
 - [docs/install/backup-s3.md](docs/install/backup-s3.md) — backups to an S3-compatible bucket, the backup key, an access key that cannot delete, and restoring onto a fresh install
 - [docs/install/fail2ban.md](docs/install/fail2ban.md) — the built-in login backoff, the log line fail2ban matches, and why banning your own reverse proxy is the easy mistake

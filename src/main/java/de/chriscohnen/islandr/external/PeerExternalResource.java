@@ -15,7 +15,6 @@ import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
-import java.util.LinkedHashMap;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Produces;
@@ -85,9 +84,10 @@ public class PeerExternalResource {
                     "userId must be omitted when type=site — site (gateway) peers are never owned by a user");
         }
         PeerDto.CreateResponse out = peers.createForUser(userId, body);
-        audit.logCreate(a.principal(), "peer.create", "Peer:" + out.peer().name() + " (" + out.peer().id() + ")",
-                Map.of("name", out.peer().name(), "assignedIp", out.peer().assignedIp(),
-                        "type", out.peer().type(), "via", "external-api"));
+        Map<String, Object> created = de.chriscohnen.islandr.peer.PeerAudit.detail(out.peer());
+        created.put("type", out.peer().type());
+        created.put("via", "external-api");
+        audit.logCreate(a.principal(), "peer.create", "Peer:" + out.peer().name() + " (" + out.peer().id() + ")", created);
         rulesets.recomputeFromHook();
         return Response.created(URI.create("/api/external/v1/peers/" + out.peer().id())).entity(out).build();
     }
@@ -109,9 +109,7 @@ public class PeerExternalResource {
         AuthContext a = Auth.requireScope(ctx, ApiKeyScope.PEERS_WRITE);
         PeerDto.Response p = peers.setEnabled(id, body != null && body.enabled());
         String action = (body != null && body.enabled()) ? "peer.enable" : "peer.disable";
-        Map<String, Object> detail = new LinkedHashMap<>();
-        detail.put("name", p.name());
-        detail.put("assignedIp", p.assignedIp());
+        Map<String, Object> detail = de.chriscohnen.islandr.peer.PeerAudit.detail(p);
         detail.put("via", "external-api");
         if (body != null && body.reason() != null && !body.reason().isBlank()) {
             detail.put("reason", body.reason());

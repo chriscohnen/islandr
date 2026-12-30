@@ -1,6 +1,10 @@
 package de.chriscohnen.islandr.peer;
 
 import de.chriscohnen.islandr.acl.EdgeHub;
+import de.chriscohnen.islandr.acl.Resource;
+import de.chriscohnen.islandr.acl.ResourcePort;
+import de.chriscohnen.islandr.acl.Site;
+import de.chriscohnen.islandr.acl.UserResourceGrant;
 import de.chriscohnen.islandr.auth.Session;
 import de.chriscohnen.islandr.auth.SessionFilter;
 import de.chriscohnen.islandr.auth.SessionService;
@@ -17,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import java.util.UUID;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 
@@ -32,7 +37,8 @@ import static org.hamcrest.Matchers.hasSize;
  * <p>The positive case — a user who <i>does</i> have reach sees the edge — is
  * covered one level down in {@code EdgeReachableHubsTest}, which exercises
  * {@code reachableEdgeHubIdsForUser} against every grant type. Repeating that setup
- * here would test the same resolver twice and the endpoint not at all.
+ * here would test the same resolver twice and the endpoint not at all. One such user is set up
+ * for the switch on the edge itself, which only shows with someone it would be offered to.
  */
 @QuarkusTest
 class MyPeerEdgeOptionsTest {
@@ -51,6 +57,10 @@ class MyPeerEdgeOptionsTest {
     @Transactional
     void wipe() {
         Peer.delete("name like ?1", MARK + "-%");
+        UserResourceGrant.delete("userId in (select u.id from User u where u.email like ?1)", MARK + "-%");
+        ResourcePort.delete("resourceId in (select r.id from Resource r where r.name like ?1)", MARK + "-%");
+        Resource.delete("name like ?1", MARK + "-%");
+        Site.delete("name like ?1", MARK + "-%");
         EdgeHub.delete("name like ?1", MARK + "-%");
         User.delete("email like ?1", MARK + "-%");
         Settings s = Settings.findById(Settings.SINGLETON_ID);
@@ -129,5 +139,44 @@ class MyPeerEdgeOptionsTest {
                 .when().post("/api/v1/peers/mine")
                 .then().statusCode(400)
                 .body(containsString("not available to you"));
+    }
+
+    /** BR-047: switched off means not offered for new devices. */
+    @Test
+    void anEdgeThatIsSwitchedOff_isNotOfferedAnyMore_andRefused() {
+        setEdgeHubsEnabled(true);
+        String cookie = orgUserSession();
+        String edgeId = createEdge();
+        grantSomethingAt(edgeId);
+        given().cookie(SessionFilter.COOKIE_NAME, cookie)
+                .when().get("/api/v1/peers/mine/edge-options")
+                .then().statusCode(200).body("id", contains(edgeId));
+
+        switchOff(edgeId);
+        given().cookie(SessionFilter.COOKIE_NAME, cookie)
+                .when().get("/api/v1/peers/mine/edge-options")
+                .then().statusCode(200).body("$", hasSize(0));
+        given().cookie(SessionFilter.COOKIE_NAME, cookie)
+                .contentType("application/json")
+                .body("{\"name\":\"" + MARK + "-late\",\"deviceType\":\"laptop\",\"edgeHubId\":\"" + edgeId + "\"}")
+                .when().post("/api/v1/peers/mine")
+                .then().statusCode(400);
+    }
+
+    @Transactional
+    void grantSomethingAt(String edgeId) {
+        Site site = Site.createNew(MARK + "-site", "10.187.1.0/24", null);
+        site.edgeHubId = edgeId;
+        site.persist();
+        Resource box = Resource.createNew(site.id, MARK + "-box", "10.187.1.5", null, "server");
+        box.persist();
+        ResourcePort.createNew(box.id, 22, null, "tcp", "SSH", null, null, false, false, "native").persist();
+        User user = User.find("email like ?1", MARK + "-%").firstResult();
+        UserResourceGrant.createNew(user.id, box.id, true).persist();
+    }
+
+    @Transactional
+    void switchOff(String edgeId) {
+        EdgeHub.update("enabled = false where id = ?1", edgeId);
     }
 }

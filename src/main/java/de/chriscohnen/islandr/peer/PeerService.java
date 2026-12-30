@@ -1,5 +1,6 @@
 package de.chriscohnen.islandr.peer;
 
+import de.chriscohnen.islandr.acl.Site;
 import de.chriscohnen.islandr.crypto.EncryptionService;
 import de.chriscohnen.islandr.firewall.RulesetService;
 import de.chriscohnen.islandr.proxy.EnforcementStatus;
@@ -72,12 +73,15 @@ public class PeerService {
         }
         Settings settings = settingsSvc.get();
 
-        validateAssignedIp(req.assignedIp(), settings.wgSubnet, null);
-        validateAssignedIpv6(req.assignedIpv6(), settings.wgSubnet6, null);
+        String ip = emptyToNull(req.assignedIp());
+        String ip6 = IpSubnet.canonicalAddress(emptyToNull(req.assignedIpv6()));
+        requireAnAddress(ip, ip6);
+        if (ip != null) validateAssignedIp(ip, settings.wgSubnet, null, null);
+        if (ip6 != null) validateAssignedIpv6(ip6, settings.wgSubnet6, null, null);
 
         String normalisedSiteCidrs = null;
         if (req.isSite()) {
-            normalisedSiteCidrs = validateSiteCidrs(req.siteAllowedCidrs(), settings.wgSubnet, null);
+            normalisedSiteCidrs = validateSiteCidrs(req.siteAllowedCidrs(), settings.tunnelSubnets(), null);
         } else if (req.siteAllowedCidrs() != null && !req.siteAllowedCidrs().isBlank()) {
             throw new BadRequestException(
                     "siteAllowedCidrs is only meaningful for type='site' peers — leave it empty for clients");
@@ -120,11 +124,11 @@ public class PeerService {
         // whatever userId came in on the query string — force it to null
         // here too so a site peer can never end up carrying a stray owner
         // no matter which caller skipped that rule upstream.
-        String edgeHubId = validateEdgeHubAssignment(emptyToNull(req.edgeHubId()), req.isSite());
+        String edgeHubId = validateEdgeHubAssignment(emptyToNull(req.edgeHubId()));
 
-        Peer peer = Peer.createNew(req.isSite() ? null : userId, req.name(), publicKeyToStore, req.assignedIp());
+        Peer peer = Peer.createNew(req.isSite() ? null : userId, req.name(), publicKeyToStore, ip);
         peer.edgeHubId = edgeHubId;
-        peer.assignedIpv6 = emptyToNull(req.assignedIpv6());
+        peer.assignedIpv6 = ip6;
         peer.type = req.resolvedType();
         peer.siteAllowedCidrs = normalisedSiteCidrs;
         if (peer.isSite()) {
@@ -210,6 +214,16 @@ public class PeerService {
                         .type(jakarta.ws.rs.core.MediaType.TEXT_PLAIN).build());
     }
 
+    /** The stored private key, or null when there is none or this hub cannot read it: an edit must not fail over it (BR-055). */
+    private String readableKey(Peer peer) {
+        if (peer.privateKeyPem == null || !encSvc.isEncrypted(peer.privateKeyPem)) return peer.privateKeyPem;
+        try {
+            return encSvc.decrypt(peer.privateKeyPem);
+        } catch (de.chriscohnen.islandr.crypto.UnreadableSecretException e) {
+            return null;
+        }
+    }
+
     @Transactional
     public PeerDto.CreateResponse reshow(String peerId) {
         Settings settings = settingsSvc.get();
@@ -285,8 +299,19 @@ public class PeerService {
         return out;
     }
 
+    /**
+     * Suggest the next free IPv4 address inside the configured {@code wgSubnet}.
+     *
+     * @throws WebApplicationException 412 on a hub without an IPv4 subnet, 409 if exhausted.
+     */
     public String suggestNextIp() {
         Settings settings = settingsSvc.get();
+        if (settings.wgSubnet == null || settings.wgSubnet.isBlank()) {
+            throw new WebApplicationException(
+                    Response.status(Response.Status.PRECONDITION_FAILED)
+                            .entity("this hub has no IPv4 subnet — use next-ip6")
+                            .build());
+        }
         IpSubnet subnet;
         try {
             subnet = IpSubnet.parse(settings.wgSubnet);
@@ -296,6 +321,7 @@ public class PeerService {
         }
         java.util.Set<String> taken = Peer.<Peer>listAll().stream()
                 .map(p -> p.assignedIp)
+                .filter(java.util.Objects::nonNull)
                 .collect(java.util.stream.Collectors.toCollection(java.util.HashSet::new));
         taken.addAll(foreignAddressesOnInterface(false));
         for (String candidate : subnet.assignableHostIps()) {
@@ -329,7 +355,7 @@ public class PeerService {
         }
         java.util.Set<String> taken = Peer.<Peer>listAll().stream()
                 .filter(p -> p.assignedIpv6 != null)
-                .map(p -> p.assignedIpv6)
+                .map(p -> IpSubnet.canonicalAddress(p.assignedIpv6))
                 .collect(java.util.stream.Collectors.toCollection(java.util.HashSet::new));
         taken.addAll(foreignAddressesOnInterface(true));
         for (String candidate : subnet.assignableHostIps()) {
@@ -356,21 +382,19 @@ public class PeerService {
         // value; repeating it unchanged is fine, so the frontend can send the
         // whole peer back.
         String requestedEdge = emptyToNull(req.edgeHubId());
-        if (requestedEdge != null && !requestedEdge.equals(peer.edgeHubId)) {
-            // peer-hub-move-to-edge: central -> edge is allowed and handled
-            // here; applyHubMove refuses every other direction with the reason.
-            applyHubMove(peer, requestedEdge);
+        boolean hubMove = requestedEdge != null && !requestedEdge.equals(peer.edgeHubId);
+
+        String newIp = req.assignedIp() == null ? peer.assignedIp : emptyToNull(req.assignedIp());
+        String newIpv6 = IpSubnet.canonicalAddress(emptyToNull(req.assignedIpv6()));
+        requireAnAddress(newIp, newIpv6);
+        boolean ipChanged = !java.util.Objects.equals(peer.assignedIp, newIp);
+        if (ipChanged && newIp != null) {
+            validateAssignedIp(newIp, settings.wgSubnet, peer.id, null);
         }
 
-        boolean ipChanged = !peer.assignedIp.equals(req.assignedIp());
-        if (ipChanged) {
-            validateAssignedIp(req.assignedIp(), settings.wgSubnet, peer.id);
-        }
-
-        String newIpv6 = emptyToNull(req.assignedIpv6());
-        boolean ip6Changed = !java.util.Objects.equals(peer.assignedIpv6, newIpv6);
+        boolean ip6Changed = !java.util.Objects.equals(IpSubnet.canonicalAddress(peer.assignedIpv6), newIpv6);
         if (ip6Changed && newIpv6 != null) {
-            validateAssignedIpv6(newIpv6, settings.wgSubnet6, peer.id);
+            validateAssignedIpv6(newIpv6, settings.wgSubnet6, peer.id, null);
         }
 
         // Type switch (null = leave alone). Applied before the CIDR validation
@@ -410,7 +434,7 @@ public class PeerService {
 
         String normalisedCidrs;
         if (peer.isSite()) {
-            normalisedCidrs = validateSiteCidrs(req.siteAllowedCidrs(), settings.wgSubnet, peer.id);
+            normalisedCidrs = validateSiteCidrs(req.siteAllowedCidrs(), settings.tunnelSubnets(), peer.id);
         } else {
             if (req.siteAllowedCidrs() != null && !req.siteAllowedCidrs().isBlank()) {
                 throw new BadRequestException("siteAllowedCidrs is only meaningful for type='site' peers");
@@ -418,6 +442,11 @@ public class PeerService {
             normalisedCidrs = null;
         }
         boolean cidrsChanged = !java.util.Objects.equals(peer.siteAllowedCidrs, normalisedCidrs);
+
+        // peer-hub-move-to-edge: central -> edge is allowed and handled here; applyHubMove refuses
+        // every other direction with the reason. After the checks above, because it takes the key
+        // off the interface: a typing error elsewhere in the form must not cut a site off.
+        if (hubMove) applyHubMove(peer, requestedEdge);
 
         boolean pskChanged = false;
         String pskForWg = null;
@@ -434,7 +463,7 @@ public class PeerService {
         }
 
         peer.name = req.name();
-        peer.assignedIp = req.assignedIp();
+        peer.assignedIp = newIp;
         peer.assignedIpv6 = newIpv6;
         peer.siteAllowedCidrs = normalisedCidrs;
         if (req.deviceType() != null && !req.deviceType().isBlank()) {
@@ -485,9 +514,7 @@ public class PeerService {
             rulesets.requestApply((typeChanged ? "system:peer_type_change:" : "system:peer_user_change:") + peer.id);
         }
 
-        String rawKey = (peer.privateKeyPem != null && encSvc.isEncrypted(peer.privateKeyPem))
-                ? encSvc.decrypt(peer.privateKeyPem)
-                : peer.privateKeyPem;
+        String rawKey = readableKey(peer);
         String conf = renderConf(rawKey, peer.assignedIp, peer.assignedIpv6, peer.presharedKey, settings, peer.mtu, peer.persistentKeepalive, peer.includeDns, peer.edgeHubId);
         markConfigIssued(peer, settings);
         String qrPng = rawKey != null ? qr.toDataUrl(conf) : null;
@@ -860,11 +887,14 @@ public class PeerService {
         return sb.toString();
     }
 
+    /** A peer's own addresses as host routes, only those it has (BR-048): {@code 10.8.0.5/32,fd11::5/128}. */
+    private static String hostCidrs(String ip, String ip6) {
+        return java.util.stream.Stream.of(ip == null ? "" : ip + "/32", ip6 == null || ip6.isBlank() ? "" : ip6 + "/128")
+                .filter(s -> !s.isEmpty()).collect(java.util.stream.Collectors.joining(","));
+    }
+
     private static String hubAllowedIpsFor(Peer peer) {
-        StringBuilder sb = new StringBuilder(peer.assignedIp).append("/32");
-        if (peer.assignedIpv6 != null && !peer.assignedIpv6.isBlank()) {
-            sb.append(",").append(peer.assignedIpv6).append("/128");
-        }
+        StringBuilder sb = new StringBuilder(hostCidrs(peer.assignedIp, peer.assignedIpv6));
         if (peer.isSite() && peer.siteAllowedCidrs != null && !peer.siteAllowedCidrs.isBlank()) {
             // siteAllowedCidrs is stored "cidr1, cidr2, ..." (comma+space) for
             // human-readable display (validateSiteCidrs joins with ", "). The
@@ -878,13 +908,32 @@ public class PeerService {
 
 /**
      * The hub a new peer will dial in at (ADR-I-0003), or null for the central
-     * hub. Refuses an unknown edge and refuses any assignment on a site peer.
+     * hub. Refuses an unknown edge and one that cannot serve anybody yet.
      *
      * <p>Both refusals are 400 rather than silent corrections on purpose: an
      * admin who names an edge means it, and storing something else — or
      * nothing — would leave a peer whose configuration points at one hub and
      * whose row says another.
      */
+    private String validateEdgeHubAssignment(String edgeHubId) {
+        if (edgeHubId == null) return null;
+        de.chriscohnen.islandr.acl.EdgeHub edge = de.chriscohnen.islandr.acl.EdgeHub.findById(edgeHubId);
+        if (edge == null) {
+            throw new BadRequestException("edge hub not found: " + edgeHubId);
+        }
+        // An edge without an endpoint and a server key cannot serve anyone:
+        // the peer's configuration has nowhere to dial and no key to trust.
+        // Refused here rather than when the .conf is rendered, so the error
+        // lands on the decision that caused it (edge-endpoint-fields).
+        if (!edge.canServePeers()) {
+            throw new BadRequestException(
+                    "edge hub '" + edge.name + "' has no endpoint and server public key yet — set "
+                    + "those on the edge hub first, otherwise this peer's configuration cannot be "
+                    + "rendered.");
+        }
+        return edgeHubId;
+    }
+
     /**
      * peer-hub-move-to-edge: move a peer from the central hub to an edge.
      *
@@ -904,6 +953,9 @@ public class PeerService {
      * <p>The key pair is not rotated. There is no stale trust to cut, the peer
      * may have imported its own key, and what actually changes — the entire
      * {@code [Peer]} block — comes out of the next config download.
+     *
+     * <p>A gateway takes its networks along (BR-045), in the same transaction:
+     * the central hub has no tunnel to them any more.
      */
     @Transactional
     public PeerDto.Response moveToHub(String peerId, String targetEdgeHubId) {
@@ -938,7 +990,7 @@ public class PeerService {
                                     + "Delete the peer, remove it at the edge, and create a new one.")
                             .build());
         }
-        String validated = validateEdgeHubAssignment(targetEdgeHubId, peer.isSite());
+        String validated = validateEdgeHubAssignment(targetEdgeHubId);
 
         // The order matters: take the key off this hub's interface first, so a
         // failure here leaves the peer where it was rather than belonging to an
@@ -953,39 +1005,18 @@ public class PeerService {
                     + "hub's interface — try again once it is back", 503);
         }
         peer.edgeHubId = validated;
+        java.time.Instant now = java.time.Instant.now();
+        for (Site s : Site.<Site>list("gatewayPeerId", peer.id)) {
+            s.edgeHubId = validated;
+            s.updatedAt = now;
+        }
     }
 
-    private String validateEdgeHubAssignment(String edgeHubId, boolean isSite) {
-        if (edgeHubId == null) return null;
-        if (isSite) {
-            throw new BadRequestException(
-                    "edgeHubId is only meaningful for client peers — a site gateway peer is the far "
-                    + "end of a site-to-site link to the hub it dials, and an edge does not render "
-                    + "site-to-site rules. Leave it empty.");
-        }
-        de.chriscohnen.islandr.acl.EdgeHub edge = de.chriscohnen.islandr.acl.EdgeHub.findById(edgeHubId);
-        if (edge == null) {
-            throw new BadRequestException("edge hub not found: " + edgeHubId);
-        }
-        // An edge without an endpoint and a server key cannot serve anyone:
-        // the peer's configuration has nowhere to dial and no key to trust.
-        // Refused here rather than when the .conf is rendered, so the error
-        // lands on the decision that caused it (edge-endpoint-fields).
-        if (!edge.canServePeers()) {
-            throw new BadRequestException(
-                    "edge hub '" + edge.name + "' has no endpoint and server public key yet — set "
-                    + "those on the edge hub first, otherwise this peer's configuration cannot be "
-                    + "rendered.");
-        }
-        return edgeHubId;
-    }
-
-    private static String validateSiteCidrs(String raw, String wgSubnet, String excludePeerId) {
+    private static String validateSiteCidrs(String raw, java.util.List<String> tunnelSubnets, String excludePeerId) {
         if (raw == null || raw.isBlank()) {
             throw new BadRequestException(
                     "siteAllowedCidrs must list at least one CIDR for type='site' peers");
         }
-        IpSubnet wg = IpSubnet.parse(wgSubnet);
         String[] parts = raw.split(",");
         java.util.List<String> normalised = new java.util.ArrayList<>(parts.length);
         java.util.List<IpSubnet> parsed = new java.util.ArrayList<>(parts.length);
@@ -998,10 +1029,12 @@ public class PeerService {
             } catch (IllegalArgumentException e) {
                 throw new BadRequestException("invalid CIDR in siteAllowedCidrs: " + cidr);
             }
-            if (s.overlaps(wg)) {
-                throw new BadRequestException(
-                        "site CIDR " + cidr + " overlaps the WireGuard subnet " + wgSubnet +
-                        " — pick a network that is not already managed by the tunnel itself");
+            for (String tunnel : tunnelSubnets) {
+                if (s.overlaps(IpSubnet.parse(tunnel))) {
+                    throw new BadRequestException(
+                            "site CIDR " + cidr + " overlaps the WireGuard subnet " + tunnel +
+                            " — pick a network that is not already managed by the tunnel itself");
+                }
             }
             normalised.add(cidr);
             parsed.add(s);
@@ -1042,15 +1075,18 @@ public class PeerService {
         return String.join(", ", normalised);
     }
 
-    private void validateAssignedIp(String ip, String wgSubnet) {
-        validateAssignedIp(ip, wgSubnet, null, null);
-    }
-
-    private void validateAssignedIp(String ip, String wgSubnet, String excludePeerId) {
-        validateAssignedIp(ip, wgSubnet, excludePeerId, null);
+    /** BR-048: a peer without any address would be a key nothing can be routed to or filtered on. */
+    private static void requireAnAddress(String ip, String ip6) {
+        if (ip == null && ip6 == null) {
+            throw new BadRequestException("a peer needs at least one address, IPv4 or IPv6");
+        }
     }
 
     private void validateAssignedIp(String ip, String wgSubnet, String excludePeerId, String importingPublicKey) {
+        if (wgSubnet == null || wgSubnet.isBlank()) {
+            throw new BadRequestException(
+                    "assignedIp was provided but the settings have no IPv4 subnet (wgSubnet)");
+        }
         IpSubnet subnet;
         try {
             subnet = IpSubnet.parse(wgSubnet);
@@ -1083,8 +1119,8 @@ public class PeerService {
         }
     }
 
-    private void validateAssignedIpv6(String ip6, String wgSubnet6, String excludePeerId) {
-        if (ip6 == null || ip6.isBlank()) return;
+    /** @param ip6 in its canonical spelling, see {@link IpSubnet#canonicalAddress} */
+    private void validateAssignedIpv6(String ip6, String wgSubnet6, String excludePeerId, String importingPublicKey) {
         if (wgSubnet6 == null || wgSubnet6.isBlank()) {
             throw new BadRequestException(
                     "assignedIpv6 was provided but wgSubnet6 is not configured in Settings");
@@ -1103,16 +1139,15 @@ public class PeerService {
         } catch (IllegalArgumentException e) {
             throw new BadRequestException("invalid IPv6 address: " + ip6);
         }
-        long existing = excludePeerId == null
-                ? Peer.count("assignedIpv6 = ?1", ip6)
-                : Peer.count("assignedIpv6 = ?1 and id <> ?2", ip6, excludePeerId);
-        if (existing > 0) {
+        boolean taken = Peer.<Peer>list("assignedIpv6 is not null").stream()
+                .anyMatch(p -> !p.id.equals(excludePeerId) && ip6.equals(IpSubnet.canonicalAddress(p.assignedIpv6)));
+        if (taken) {
             throw new WebApplicationException(
                     Response.status(Response.Status.CONFLICT)
                             .entity("IPv6 " + ip6 + " is already assigned to another peer")
                             .build());
         }
-        if (foreignAddressesOnInterface(true).contains(ip6)) {
+        if (foreignAddressesOnInterface(true, importingPublicKey).contains(ip6)) {
             throw new WebApplicationException(
                     Response.status(Response.Status.CONFLICT)
                             .entity("IPv6 " + ip6 + " is in use by a peer on " + wgInterface
@@ -1127,8 +1162,8 @@ public class PeerService {
      * so the two cannot disagree.
      */
     private String computeAllowedIps(Settings settings, boolean peerIncludeDns,
-                                     de.chriscohnen.islandr.acl.EdgeHub edge) {
-        String effectiveDns = edge != null ? edge.dnsServerIp : settings.effectiveClientDns();
+                                     de.chriscohnen.islandr.acl.EdgeHub edge, boolean hasIpv4, boolean hasIpv6) {
+        String effectiveDns = edge != null ? edge.dnsServerIp : settings.effectiveClientDns(hasIpv4, hasIpv6);
         // The split-tunnel supernet is dropped for an edge peer and its sites
         // listed individually instead. The supernet is one CIDR declared to
         // cover every site network, so at an edge it would route the other
@@ -1142,7 +1177,7 @@ public class PeerService {
                 settings.tunnelMode, settings.allowedIpsMode, settings.wgClientAllowedIps,
                 settings.wgSubnet, settings.wgSubnet6, splitSupernet,
                 siteCidrs,
-                effectiveDns, peerIncludeDns);
+                effectiveDns, peerIncludeDns, hasIpv4);
     }
 
     /** Order- and spacing-insensitive fingerprint of an {@code AllowedIPs} list. */
@@ -1171,12 +1206,13 @@ public class PeerService {
     void markConfigIssued(Peer peer, Settings settings) {
         if (!"client".equals(peer.type)) return;
         peer.configAllowedIpsHash = allowedIpsFingerprint(
-                computeAllowedIps(settings, peer.includeDns, edgeOf(peer.edgeHubId)));
+                computeAllowedIps(settings, peer.includeDns, edgeOf(peer.edgeHubId),
+                        peer.assignedIp != null, peer.assignedIpv6 != null));
     }
 
     /**
      * Which of these peers hold a configuration older than the networks they should reach.
-     * One calculation per distinct (hub, DNS) combination, not per device. A peer with no
+     * One calculation per distinct (hub, DNS, address families) combination, not per device. A peer with no
      * recorded issue is never stale: nothing to compare, and no alarm for every existing device.
      */
     public java.util.Set<String> staleConfigPeerIds(java.util.List<Peer> peers) {
@@ -1185,9 +1221,10 @@ public class PeerService {
         java.util.Set<String> stale = new java.util.HashSet<>();
         for (Peer p : peers) {
             if (p.configAllowedIpsHash == null || !"client".equals(p.type)) continue;
-            String key = p.edgeHubId + "|" + p.includeDns;
+            boolean v4 = p.assignedIp != null, v6 = p.assignedIpv6 != null;
+            String key = p.edgeHubId + "|" + p.includeDns + "|" + v4 + "|" + v6;
             String now = wanted.computeIfAbsent(key, k -> allowedIpsFingerprint(
-                    computeAllowedIps(settings, p.includeDns, edgeOf(p.edgeHubId))));
+                    computeAllowedIps(settings, p.includeDns, edgeOf(p.edgeHubId), v4, v6)));
             if (!now.equals(p.configAllowedIpsHash)) stale.add(p.id);
         }
         return stale;
@@ -1228,18 +1265,15 @@ public class PeerService {
         // route to it — names would fail to resolve while the routing is fine,
         // which reads as "everything is broken". An edge therefore names its
         // own resolver, or none, and never inherits the hub's.
-        String effectiveDns = edge != null ? edge.dnsServerIp : settings.effectiveClientDns();
+        boolean hasIpv4 = assignedIp != null, hasIpv6 = assignedIpv6 != null;
+        String effectiveDns = edge != null ? edge.dnsServerIp : settings.effectiveClientDns(hasIpv4, hasIpv6);
 
         StringBuilder sb = new StringBuilder();
         sb.append("[Interface]\n");
         if (privateKey != null) {
             sb.append("PrivateKey = ").append(privateKey).append("\n");
         }
-        if (assignedIpv6 != null && !assignedIpv6.isBlank()) {
-            sb.append("Address = ").append(assignedIp).append("/32,").append(assignedIpv6).append("/128\n");
-        } else {
-            sb.append("Address = ").append(assignedIp).append("/32\n");
-        }
+        sb.append("Address = ").append(hostCidrs(assignedIp, assignedIpv6)).append("\n");
         if (peerIncludeDns && effectiveDns != null && !effectiveDns.isBlank()) {
             sb.append("DNS = ").append(effectiveDns).append("\n");
         }
@@ -1256,7 +1290,7 @@ public class PeerService {
         // cover every site network, so at an edge it would route the other
         // hubs' sites into a tunnel that cannot deliver them — a black hole
         // that looks like a route. Listing this edge's sites is exact.
-        String allowedIps = computeAllowedIps(settings, peerIncludeDns, edge);
+        String allowedIps = computeAllowedIps(settings, peerIncludeDns, edge, hasIpv4, hasIpv6);
 
         sb.append("\n[Peer]\n");
         sb.append("PublicKey = ").append(serverPublicKey).append("\n");
@@ -1276,19 +1310,17 @@ public class PeerService {
     }
 
     public java.util.List<PeerDto.WgImportCandidate> wgImportPreview() {
+        Settings settings = settingsSvc.get();
         java.util.List<WgAdapter.PeerStatus> live = wg.showPeers(wgInterface);
         java.util.Set<String> existingKeys = Peer.<Peer>listAll()
                 .stream().map(p -> p.publicKey).collect(java.util.stream.Collectors.toSet());
         return live.stream().map(ps -> {
-            String ip4 = extractFirstIpv4(ps.allowedIps());
-            String ip6 = extractFirstIpv6(ps.allowedIps());
+            String ip4 = hostAddressesIn(ps.allowedIps(), false).stream().findFirst().orElse(null);
+            String ip6 = hostAddressesIn(ps.allowedIps(), true).stream().findFirst().orElse(null);
             boolean exists = existingKeys.contains(ps.publicKey());
-            // An IPv6-only peer is listed, but not offered: the import writes
-            // assignedIp and requires it, so selecting one could only ever end
-            // in a validation error. Listing it still matters — it is a peer on
-            // the interface that Islandr does not manage, which is exactly what
-            // this dialog is for.
-            boolean importable = !exists && ip4 != null;
+            // Listed either way: it is a peer on the interface that Islandr does not manage, which
+            // is what this dialog is for. Offered only when the import would accept it.
+            String blocked = exists ? null : importBlockedReason(ip4, ip6, settings);
             return new PeerDto.WgImportCandidate(
                     ps.publicKey(),
                     ps.allowedIps(),
@@ -1297,8 +1329,31 @@ public class PeerService {
                     ps.endpoint(),
                     extractRoutedCidrs(ps.allowedIps()),
                     exists,
-                    importable);
+                    !exists && blocked == null,
+                    blocked,
+                    ip6 != null && inSubnet(ip6, settings.wgSubnet6),
+                    ip4 != null && inSubnet(ip4, settings.wgSubnet));
         }).toList();
+    }
+
+    /** Why {@link #wgImport} would refuse a peer with these addresses, null when it would not. */
+    private static String importBlockedReason(String ip4, String ip6, Settings settings) {
+        if (ip4 == null && ip6 == null) return "no-address";
+        // Where the hub has an IPv4 subnet, an IPv4 address outside it is a reason to look at the
+        // settings. Where it has none, the peer comes in with its IPv6 address alone.
+        if (ip4 != null && settings.hubIp4() != null) return inSubnet(ip4, settings.wgSubnet) ? null : "outside-subnet";
+        if (ip6 == null) return "no-ipv4-subnet";
+        if (settings.hubIp6() == null) return "no-ipv6-subnet";
+        return inSubnet(ip6, settings.wgSubnet6) ? null : "outside-subnet";
+    }
+
+    private static boolean inSubnet(String ip, String subnet) {
+        if (subnet == null || subnet.isBlank()) return false;
+        try {
+            return IpSubnet.parse(subnet).contains(ip);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     /**
@@ -1323,7 +1378,7 @@ public class PeerService {
     }
 
     /**
-     * Every host address in an AllowedIPs list: a {@code /32} for IPv4, a
+     * Every host address in an AllowedIPs list, in its order: a {@code /32} for IPv4, a
      * {@code /128} for IPv6. Larger prefixes are networks routed behind a
      * gateway peer, not addresses anyone can be assigned, so they are skipped.
      *
@@ -1335,7 +1390,7 @@ public class PeerService {
      */
     private static java.util.Set<String> hostAddressesIn(String allowedIps, boolean v6) {
         if (allowedIps == null || allowedIps.isBlank()) return java.util.Set.of();
-        java.util.Set<String> out = new java.util.HashSet<>();
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
         for (String entry : allowedIps.split(",")) {
             String e = entry.trim();
             int slash = e.indexOf('/');
@@ -1347,29 +1402,9 @@ public class PeerService {
             // full-length prefix is.
             if (prefix != null && !prefix.equals(v6 ? "128" : "32")) continue;
             if (!v6 && !addr.matches("\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}")) continue;
-            out.add(addr);
+            out.add(IpSubnet.canonicalAddress(addr));
         }
         return out;
-    }
-
-    private static String extractFirstIpv4(String allowedIps) {
-        if (allowedIps == null || allowedIps.isBlank()) return null;
-        for (String entry : allowedIps.split(",")) {
-            String addr = entry.trim();
-            if (addr.contains("/")) addr = addr.substring(0, addr.indexOf('/'));
-            if (addr.matches("\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}")) return addr;
-        }
-        return null;
-    }
-
-    private static String extractFirstIpv6(String allowedIps) {
-        if (allowedIps == null || allowedIps.isBlank()) return null;
-        for (String entry : allowedIps.split(",")) {
-            String addr = entry.trim();
-            if (addr.contains("/")) addr = addr.substring(0, addr.lastIndexOf('/'));
-            if (addr.contains(":")) return addr;
-        }
-        return null;
     }
 
     @Transactional
@@ -1384,12 +1419,16 @@ public class PeerService {
             // The peer being imported is on the interface and not yet in the
             // database — the definition of "foreign" for the collision check —
             // so it has to be excluded or every import would reject itself.
-            validateAssignedIp(e.assignedIp(), settings.wgSubnet, null, e.publicKey());
+            String ip = emptyToNull(e.assignedIp());
+            String ip6 = IpSubnet.canonicalAddress(emptyToNull(e.assignedIpv6()));
+            requireAnAddress(ip, ip6);
+            if (ip != null) validateAssignedIp(ip, settings.wgSubnet, null, e.publicKey());
+            if (ip6 != null) validateAssignedIpv6(ip6, settings.wgSubnet6, null, e.publicKey());
             String type = (e.type() == null || e.type().isBlank()) ? "client" : e.type();
             boolean site = "site".equals(type);
             String siteCidrs;
             if (site) {
-                siteCidrs = validateSiteCidrs(e.siteAllowedCidrs(), settings.wgSubnet, null);
+                siteCidrs = validateSiteCidrs(e.siteAllowedCidrs(), settings.tunnelSubnets(), null);
             } else {
                 if (e.siteAllowedCidrs() != null && !e.siteAllowedCidrs().isBlank()) {
                     throw new BadRequestException(
@@ -1399,11 +1438,12 @@ public class PeerService {
             }
             // Site peers have no owning user (see SitePeerNoUserTest) — drop any
             // userId the caller sent rather than persisting a contradiction.
-            Peer p = Peer.createNew(site ? null : e.userId(), e.name(), e.publicKey(), e.assignedIp());
+            Peer p = Peer.createNew(site ? null : e.userId(), e.name(), e.publicKey(), ip);
+            p.assignedIpv6 = ip6;
             p.type = type;
             p.siteAllowedCidrs = siteCidrs;
             p.persist();
-            LOG.infof("wg-import: created peer %s (%s) ip=%s", p.name, p.id, p.assignedIp);
+            LOG.infof("wg-import: created peer %s (%s) ip=%s", p.name, p.id, hostCidrs(ip, ip6));
             results.add(new PeerDto.WgImportResult(e.publicKey(), "imported", p.id));
         }
         return results;

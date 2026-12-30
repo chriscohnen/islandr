@@ -284,7 +284,7 @@ export default defineComponent({
 
               <div style="border-top: 1px solid var(--border); margin: 0 0 var(--space-3)"></div>
 
-              <!-- Edge agent: these scopes belong to exactly one edge hub. -->
+              <!-- Edge hub: these scopes belong to exactly one edge hub. -->
               <div class="section-label" style="color: var(--fg3); margin-bottom: var(--space-2)">{{ t('apikeys.edge_title') }}</div>
               <div class="field-hint" style="margin-bottom: var(--space-2)">{{ t('apikeys.edge_hint') }}</div>
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); margin-bottom: var(--space-2)">

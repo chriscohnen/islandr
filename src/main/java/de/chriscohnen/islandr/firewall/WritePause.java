@@ -15,6 +15,11 @@ public class WritePause {
     @Inject NftablesAdapter adapter;
 
     public boolean active() {
-        return settings.get().firewallDryRun && adapter.honoursPause();
+        return settings.get().firewallDryRun && supported();
+    }
+
+    /** False in container installs: the host proxy applies every change, so there is nothing to offer. */
+    public boolean supported() {
+        return adapter.honoursPause();
     }
 }

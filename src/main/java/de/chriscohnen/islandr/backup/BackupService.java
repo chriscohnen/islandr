@@ -206,8 +206,9 @@ public class BackupService {
         byte[] json;
         try {
             // Everything, private keys included: the file is encrypted, and a restore
-            // that quietly lacks the stored device keys would not be a restore.
-            json = mapper.writeValueAsBytes(configService.export(true));
+            // that quietly lacks the stored device keys would not be a restore. What this hub
+            // keeps encrypted is readable in there (BR-055): the next hub has a key of its own.
+            json = mapper.writeValueAsBytes(configService.exportForBackup());
         } catch (IOException e) {
             throw new IllegalStateException("could not write the export", e);
         }
@@ -218,7 +219,7 @@ public class BackupService {
         header.put("createdAt", now.toString());
         header.put("host", host);
         header.put("islandr", appVersion);
-        header.put("exportVersion", ConfigExportDto.CURRENT_VERSION);
+        header.put("exportVersion", ConfigExportDto.BACKUP_VERSION);
         byte[] file = BackupCrypto.seal(json, key, header, mapper);
 
         String name = prefixOf(c.prefix) + "islandr-" + safe(host) + "-" + STAMP.format(now) + "-" + safe(appVersion) + SUFFIX;

@@ -92,7 +92,7 @@ public class SiteService {
         s.gatewayPeerId = validatedGatewayPeerId(req.gatewayPeerId());
         s.subdomain = subdomain;
         s.dnsServerIp = normalizeBlank(req.dnsServerIp());
-        s.edgeHubId = validatedEdgeHubId(req.edgeHubId());
+        s.edgeHubId = edgeHubFor(s.gatewayPeerId, req.edgeHubId());
         applyKind(s, req.kind());
         List<String> extras = validatedExtraCidrs(s, req.extraCidrs());
         s.persist();
@@ -201,7 +201,7 @@ public class SiteService {
         s.gatewayPeerId = validatedGatewayPeerId(req.gatewayPeerId());
         s.subdomain = subdomain;
         s.dnsServerIp = normalizeBlank(req.dnsServerIp());
-        s.edgeHubId = validatedEdgeHubId(req.edgeHubId());
+        s.edgeHubId = edgeHubFor(s.gatewayPeerId, req.edgeHubId());
         applyKind(s, req.kind());
         // null = the caller predates site-multi-cidr and says nothing about further ranges:
         // keep what is there (and still refuse a switch to "internal" that would orphan them).
@@ -297,6 +297,23 @@ public class SiteService {
         if (peerId == null || peerId.isBlank()) return null;
         if (Peer.findById(peerId) == null) throw new jakarta.ws.rs.NotFoundException("gateway peer not found: " + peerId);
         return peerId;
+    }
+
+    /**
+     * A network is where its gateway dials in (BR-045): with a gateway at an edge hub that edge is
+     * the only answer, so leaving it out means it and naming another one is refused. A gateway at
+     * the central hub decides nothing — the edge may reach the network without it.
+     */
+    private String edgeHubFor(String gatewayPeerId, String requested) {
+        String edgeHubId = validatedEdgeHubId(requested);
+        Peer gateway = gatewayPeerId == null ? null : Peer.findById(gatewayPeerId);
+        if (gateway == null || gateway.edgeHubId == null) return edgeHubId;
+        if (edgeHubId != null && !edgeHubId.equals(gateway.edgeHubId)) {
+            throw new jakarta.ws.rs.BadRequestException(
+                    "the gateway '" + gateway.name + "' dials in at another edge hub — a network is "
+                    + "served by the hub its gateway dials in at");
+        }
+        return gateway.edgeHubId;
     }
 
     private String validatedEdgeHubId(String edgeHubId) {

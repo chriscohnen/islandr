@@ -63,6 +63,8 @@ export default defineComponent({
       // Google Workspace SA config
       gwsForm: { serviceAccountJson: "", impersonationEmail: "" },
       gwsConfigured: false,
+      // Whether the account-status sync can use it: service account and admin address. null = not loaded yet.
+      gwsReady: null,
       gwsSaving: false,
       gwsSaved: false,
       gwsError: null,
@@ -93,6 +95,10 @@ export default defineComponent({
     },
     otherProviders() {
       return this.providers.filter((p) => !p.enabled);
+    },
+    // Google is asked with the service account of the directory import.
+    syncLacksImport() {
+      return !!this.activeProvider && this.activeProvider.providerKey === "google" && this.gwsReady === false;
     },
     editingProvider() {
       return this.providers.find((p) => p.providerKey === this.editing) || null;
@@ -252,13 +258,13 @@ export default defineComponent({
         this.testing = false;
       }
     },
-    // Account-status sync (entra-auto-disable): saved on the spot, like a switch — the setting
+    // Account-status sync (BR-056): saved on the spot, like a switch — the setting
     // changes what the hub does on a timer, so it should not wait behind a form's Save button.
     async setSync(patch) {
       this.syncSaving = true;
       this.syncError = null;
       try {
-        const res = await fetch("/api/v1/identity/providers/microsoft", {
+        const res = await fetch("/api/v1/identity/providers/" + this.activeProvider.providerKey, {
           method: "PUT",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(patch),
@@ -275,7 +281,7 @@ export default defineComponent({
       this.syncRunning = true;
       this.syncError = null;
       try {
-        const res = await fetch("/api/v1/identity/providers/microsoft/sync", { method: "POST" });
+        const res = await fetch("/api/v1/identity/providers/" + this.activeProvider.providerKey + "/sync", { method: "POST" });
         if (!res.ok) throw new Error(await errorTextOf(res));
         await this.load();
       } catch (e) {
@@ -377,32 +383,33 @@ export default defineComponent({
       try {
         const res = await fetch("/api/v1/settings");
         if (!res.ok) return;
-        const s = await res.json();
-        this.gwsConfigured = !!s.googleWsConfigured;
-        this.gwsForm.impersonationEmail = s.googleWsImpersonationEmail || "";
-        // Never prefill the JSON — force re-paste on change
+        this.showGwsSettings(await res.json());
       } catch { /* non-critical */ }
     },
     async saveGwsSettings() {
+      if (!this.gwsForm.impersonationEmail.trim()) {
+        this.gwsSaved = false;
+        this.gwsError = t("identity.gws_err_email");
+        return;
+      }
+      await this.sendGwsSettings({
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(this.gwsForm),
+      });
+    },
+    async clearGwsSettings() {
+      if (!await confirmDialog(t("identity.gws_clear") + "?")) return;
+      await this.sendGwsSettings({ method: "DELETE" });
+    },
+    async sendGwsSettings(request) {
       this.gwsSaving = true;
       this.gwsSaved = false;
       this.gwsError = null;
       try {
-        const res = await fetch("/api/v1/settings/google-workspace", {
-          method: "PUT",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            serviceAccountJson: this.gwsForm.serviceAccountJson || null,
-            impersonationEmail: this.gwsForm.impersonationEmail || null,
-          }),
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.error || "HTTP " + res.status);
-        }
-        const s = await res.json();
-        this.gwsConfigured = !!s.googleWsConfigured;
-        this.gwsForm.serviceAccountJson = "";
+        const res = await fetch("/api/v1/settings/google-workspace", request);
+        if (!res.ok) throw new Error(await errorTextOf(res));
+        this.showGwsSettings(await res.json());
         this.gwsSaved = true;
       } catch (e) {
         this.gwsError = t("identity.gws_error", { error: e.message });
@@ -410,10 +417,11 @@ export default defineComponent({
         this.gwsSaving = false;
       }
     },
-    async clearGwsSettings() {
-      if (!await confirmDialog(t("identity.gws_clear") + "?")) return;
-      this.gwsForm = { serviceAccountJson: "", impersonationEmail: "" };
-      await this.saveGwsSettings();
+    showGwsSettings(s) {
+      this.gwsConfigured = !!s.googleWsConfigured;
+      this.gwsReady = this.gwsConfigured && !!s.googleWsImpersonationEmail;
+      // The stored key is never sent back; an empty field keeps it.
+      this.gwsForm = { serviceAccountJson: "", impersonationEmail: s.googleWsImpersonationEmail || "" };
     },
 
     // -- generic OIDC providers (Okta/Auth0/Keycloak/any issuer, issue #69) --
@@ -651,17 +659,24 @@ export default defineComponent({
           <entra-certificate-panel @changed="load" />
         </div>
 
-        <!-- Entra account status → Islandr (entra-auto-disable). Off by default: it needs the
-             Graph permission User.Read.All and calls Microsoft on a timer. -->
-        <div v-if="activeProvider.providerKey === 'microsoft'" class="callout callout-info" style="margin-top: var(--space-4)">
+        <!-- Account status at the provider → Islandr (BR-056). Off by default: it needs a permission
+             sign-in does not (Entra: User.Read.All; Google: the import's service account) and calls
+             the provider on a timer. -->
+        <div class="callout callout-info" style="margin-top: var(--space-4)">
           <div style="width: 100%">
             <label style="display: flex; gap: var(--space-2); align-items: center; font-weight: 600">
-              <input type="checkbox" :checked="activeProvider.syncAccountStatus" :disabled="syncSaving"
+              <input type="checkbox" :checked="activeProvider.syncAccountStatus"
+                     :disabled="syncSaving || (syncLacksImport && !activeProvider.syncAccountStatus)"
                      @change="setSync({ syncAccountStatus: $event.target.checked })" />
-              {{ t('identity.sync_title') }}
+              {{ t('identity.sync_title_' + activeProvider.providerKey) }}
             </label>
-            <p style="margin: var(--space-2) 0 0">{{ t('identity.sync_desc') }}</p>
-            <template v-if="activeProvider.syncAccountStatus">
+            <p style="margin: var(--space-2) 0 0">{{ t('identity.sync_desc_' + activeProvider.providerKey) }}</p>
+            <div v-if="syncLacksImport" style="margin-top: var(--space-2)"
+                 :style="activeProvider.syncAccountStatus ? 'color: var(--warning-fg)' : ''">
+              <span aria-hidden="true">{{ activeProvider.syncAccountStatus ? '✕' : '–' }}</span>
+              {{ t(activeProvider.syncAccountStatus ? 'identity.sync_stopped_no_import' : 'identity.sync_needs_import') }}
+            </div>
+            <template v-else-if="activeProvider.syncAccountStatus">
               <div style="display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; margin-top: var(--space-3)">
                 <label for="syncInterval" class="field-hint">{{ t('identity.sync_interval') }}</label>
                 <select id="syncInterval" class="input" style="width: auto" :disabled="syncSaving"
@@ -677,6 +692,10 @@ export default defineComponent({
                    :style="activeProvider.lastSyncStatus && activeProvider.lastSyncStatus !== 'ok' ? 'color: var(--warning-fg)' : ''">
                 <span aria-hidden="true">{{ !activeProvider.lastSyncAt ? '–' : (activeProvider.lastSyncStatus === 'ok' ? '✓' : '✕') }}</span>
                 {{ syncStatusText(activeProvider) }}
+              </div>
+              <div v-if="activeProvider.lastSyncNotFound > 0" style="margin-top: var(--space-1)">
+                <span aria-hidden="true">–</span>
+                {{ t('identity.sync_not_found', { n: activeProvider.lastSyncNotFound }) }}
               </div>
             </template>
             <div v-if="syncError" class="error-banner" style="margin-top: var(--space-2)">{{ syncError }}</div>
@@ -914,7 +933,7 @@ export default defineComponent({
         <div v-if="editingCustomProvider" class="field" style="margin-bottom: var(--space-4)">
           <label>{{ t('identity.custom_discovery_status') }}</label>
           <div class="mono" style="font-size: var(--text-sm)">
-            <span v-if="editingCustomProvider.discovered" style="color: var(--status-ok)">{{ t('identity.custom_discovered') }}</span>
+            <span v-if="editingCustomProvider.discovered" style="color: var(--success-fg)">{{ t('identity.custom_discovered') }}</span>
             <span v-else class="field-hint">{{ t('identity.custom_not_discovered') }}</span>
           </div>
         </div>
@@ -1054,9 +1073,9 @@ export default defineComponent({
         <p class="field-hint" style="font-size: var(--text-sm); margin-bottom: var(--space-4)">{{ t('identity.gws_desc') }}</p>
         <div class="card card-pad" style="max-width: 560px">
           <div v-if="gwsError" class="error-banner" style="margin-bottom: var(--space-3)">{{ gwsError }}</div>
-          <div v-if="gwsSaved" style="margin-bottom: var(--space-3); font-size: var(--text-sm); color: var(--status-ok)">{{ t('identity.gws_saved') }}</div>
+          <div v-if="gwsSaved" style="margin-bottom: var(--space-3); font-size: var(--text-sm); color: var(--success-fg)">{{ t('identity.gws_saved') }}</div>
           <p style="font-size: var(--text-sm); margin-bottom: var(--space-4)">
-            <span v-if="gwsConfigured" style="color: var(--status-ok)">{{ t('identity.gws_configured') }}</span>
+            <span v-if="gwsConfigured" style="color: var(--success-fg)">{{ t('identity.gws_configured') }}</span>
             <span v-else class="field-hint">{{ t('identity.gws_not_configured') }}</span>
           </p>
           <div class="field">
@@ -1065,6 +1084,7 @@ export default defineComponent({
                       style="font-family: var(--font-mono); font-size: var(--text-xs); resize: vertical"
                       v-model="gwsForm.serviceAccountJson"
                       :placeholder="t('identity.gws_sa_json_ph')" />
+            <span v-if="gwsConfigured" class="field-hint" style="display: block; margin-top: var(--space-1)">{{ t('identity.gws_sa_json_keep') }}</span>
             <span class="field-hint" style="display: block; margin-top: var(--space-1)">
               {{ t('identity.gws_sa_json_hint') }}
               <a href="https://console.cloud.google.com/iam-admin/serviceaccounts" target="_blank" rel="noopener">console.cloud.google.com</a>

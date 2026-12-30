@@ -45,6 +45,7 @@ When an ADR's status is "Accepted (inferred)", the rationale was reconstructed a
 | [0035](0035-sqlite-is-the-only-database.md) | SQLite is the only supported database | Accepted | 2026-12-19 |
 | [0036](0036-revocation-ends-running-connections.md) | Withdrawing access ends running connections | Accepted | 2026-12-29 |
 | [0037](0037-firewall-follows-the-commit.md) | A change is saved first, the firewall follows after the commit | Accepted | 2026-12-29 |
+| [0038](0038-backup-carries-secrets-readable.md) | The bucket backup carries stored secrets readable, inside the encrypted file | Accepted | 2026-12-30 |
 
 ## Status legend
 

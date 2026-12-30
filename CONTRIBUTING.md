@@ -41,6 +41,15 @@ Tests (1800+, runs in ~25 s after warm start):
 
 The test profile uses an in-memory SQLite that's wiped per run (`clean-at-start=true`) and a `MockWgAdapter` so no `wg` binary is needed.
 
+The frontend's own logic has tests too. They need Node 20.19 or newer and nothing installed:
+
+```bash
+node --test scripts/*.test.mjs
+node scripts/check-templates.mjs   # compiles every inline Vue template
+```
+
+CI runs both.
+
 ## Repository layout
 
 ```
@@ -65,6 +74,7 @@ islandr/
 ├── scripts/
 │   ├── update.sh                            # download, verify, swap the binary, roll back if it fails
 │   ├── backup.sh                            # gzip-compressed, rotated SQLite backup via `sqlite3 .backup`
+│   ├── *.test.mjs                           # tests of the frontend's logic, run with Node's built-in runner
 │   └── check-templates.mjs                  # compiles every inline Vue template in CI (no npm, uses the vendored Vue)
 ├── src/
 │   ├── main/java/de/chriscohnen/islandr/

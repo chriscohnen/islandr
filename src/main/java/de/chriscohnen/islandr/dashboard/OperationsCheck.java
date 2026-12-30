@@ -91,7 +91,9 @@ public class OperationsCheck {
         for (EdgeHub e : EdgeHub.<EdgeHub>list("order by name")) {
             edges.put(e.id, e);
             // Never reported: this edge runs without an agent, which is a way to run one.
-            if (!e.enabled || e.lastSyncAt == null) continue;
+            if (e.lastSyncAt == null) continue;
+            // Switched off means not offered any more (BR-047); what still dials in there depends on it.
+            if (!e.enabled && Peer.count("edgeHubId = ?1 and enabled = true", e.id) == 0) continue;
             if (!checked.contains("edges")) checked.add("edges");
             if (EdgeHub.REPORT_STALE.equals(e.reportState(now))) {
                 items.add(new Item("edge_stale", e.name, null, e.lastSyncAt, null));
@@ -101,7 +103,8 @@ public class OperationsCheck {
         Map<String, List<String>> networks = new LinkedHashMap<>();
         for (Site s : Site.<Site>list("gatewayPeerId is not null order by name")) {
             Peer gateway = Peer.findById(s.gatewayPeerId);
-            // At an edge by its network only: it dials that edge, and no edge reports on such a gateway.
+            // The network is listed at an edge, its gateway still at the central hub: whether it dials here
+            // or there nobody has said, so nothing is claimed. Once the gateway is moved too, it is checked.
             if (s.edgeHubId != null && gateway != null && gateway.edgeHubId == null) continue;
             networks.computeIfAbsent(s.gatewayPeerId, k -> new ArrayList<>()).add(s.name);
         }

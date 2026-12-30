@@ -213,6 +213,7 @@ class OperationsCheckTest {
     void aGatewayBehindAnEdge_countsOnlyWhileTheEdgeReports() {
         String silent = edge(ago(Duration.ofHours(1)), true);
         gateway("silent", ago(Duration.ofHours(1)), true, silent);
+        tx(() -> Site.<Site>find("name", tag + "silent").firstResult().edgeHubId = silent); // follows its gateway
         assertThat(mine("gateway_offline")).as("nobody can know").isEmpty();
         assertThat(mine("edge_stale")).as("the edge is the news").hasSize(1);
 
@@ -221,7 +222,7 @@ class OperationsCheckTest {
         assertThat(mine("edge_stale")).isEmpty();
     }
 
-    /** The network names the edge, the gateway itself cannot (a site peer has no edgeHubId). */
+    /** The network names the edge, the gateway was never moved there. */
     @Test
     void aGatewayOfANetworkAtAnEdge_isNotSeenHere_soNothingIsSaid() {
         String unreported = edge(null, true);
@@ -252,10 +253,21 @@ class OperationsCheckTest {
     // -- edges ----------------------------------------------------------------
 
     @Test
-    void anEdgeWithoutAnAgent_orSwitchedOff_isNoNews() {
+    void anEdgeWithoutAnAgent_orSwitchedOffAndEmpty_isNoNews() {
         edge(null, true);
         edge(ago(Duration.ofDays(2)), false);
         assertThat(mine("edge_stale")).isEmpty();
+    }
+
+    /** BR-047: switching an edge off only stops offering it. What dials in there still depends on it. */
+    @Test
+    void anEdgeSwitchedOff_isStillWatched_whileSomethingDialsInThere() {
+        String silent = edge(ago(Duration.ofHours(1)), false);
+        gateway("left", ago(Duration.ofHours(1)), true, silent);
+        assertThat(mine("edge_stale")).hasSize(1);
+
+        tx(() -> Peer.<Peer>find("name", tag + "left").<Peer>firstResult().enabled = false);
+        assertThat(mine("edge_stale")).as("nobody left there").isEmpty();
     }
 
     // -- firewall -------------------------------------------------------------

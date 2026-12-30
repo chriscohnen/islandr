@@ -2,6 +2,7 @@ package de.chriscohnen.islandr.admin;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 public class ConfigExportDto {
 
@@ -27,7 +28,16 @@ public class ConfigExportDto {
      * configuration that quietly differs from the one that was backed up —
      * exactly the situation a restore must never produce.
      */
-    public static final int CURRENT_VERSION = 3;
+    public static final int CURRENT_VERSION = 4;
+
+    /** What {@code GET /admin/config/export} writes: every table as the database holds it. */
+    public static final int EXPORT_VERSION = 3;
+
+    /**
+     * What the backup to a bucket writes: like 3, but values the hub keeps encrypted are readable, because
+     * the file is encrypted as a whole (BR-055). An islandr before 1.9.0 has to refuse it, not guess.
+     */
+    public static final int BACKUP_VERSION = 4;
 
     public record Export(
         // Envelope format version, see CURRENT_VERSION. Null in the very first
@@ -431,6 +441,9 @@ public class ConfigExportDto {
         int sites,
         int resources,
         int portGroups,
-        int grants
+        int grants,
+        // BR-055: values that came encrypted with a key this hub does not have, or that it may not
+        // store without one, counted by "table.column". Empty when everything can be used.
+        Map<String, Integer> unreadable
     ) {}
 }

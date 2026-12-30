@@ -30,10 +30,7 @@ class GoogleWorkspaceSettingsEncryptionTest {
 
     @AfterEach
     void clearGwsConfig() {
-        given().contentType("application/json")
-                .body(Map.of())
-                .when().put("/api/v1/settings/google-workspace")
-                .then().statusCode(200);
+        given().when().delete("/api/v1/settings/google-workspace").then().statusCode(200);
     }
 
     @Test
@@ -64,18 +61,47 @@ class GoogleWorkspaceSettingsEncryptionTest {
     }
 
     @Test
-    void clearingConfig_removesStoredJson() {
+    void removingTheConfig_removesTheStoredJsonAndTheAddress() {
         given().contentType("application/json")
                 .body(Map.of("serviceAccountJson", FAKE_SA_JSON, "impersonationEmail", "admin@test.com"))
                 .when().put("/api/v1/settings/google-workspace")
                 .then().statusCode(200);
 
-        given().contentType("application/json")
-                .body(Map.of())
-                .when().put("/api/v1/settings/google-workspace")
+        given().when().delete("/api/v1/settings/google-workspace")
                 .then().statusCode(200)
                 .body("googleWsConfigured", is(false));
 
         assertThat(settingsSvc.get().googleWsServiceAccountJson).isNull();
+        assertThat(settingsSvc.get().googleWsImpersonationEmail).isNull();
+    }
+
+    /** The page never shows the stored key, so its field is empty whenever only the address changes. */
+    @Test
+    void changingOnlyTheAddress_keepsTheStoredJson() {
+        given().contentType("application/json")
+                .body(Map.of("serviceAccountJson", FAKE_SA_JSON, "impersonationEmail", "admin@test.com"))
+                .when().put("/api/v1/settings/google-workspace").then().statusCode(200);
+
+        given().contentType("application/json")
+                .body(Map.of("serviceAccountJson", " ", "impersonationEmail", "other@test.com"))
+                .when().put("/api/v1/settings/google-workspace")
+                .then().statusCode(200)
+                .body("googleWsConfigured", is(true))
+                .body("googleWsImpersonationEmail", is("other@test.com"));
+
+        assertThat(encSvc.decrypt(settingsSvc.get().googleWsServiceAccountJson)).isEqualTo(FAKE_SA_JSON);
+    }
+
+    @Test
+    void aServiceAccountWithoutAnAddress_isRefused_andChangesNothing() {
+        given().contentType("application/json")
+                .body(Map.of("serviceAccountJson", FAKE_SA_JSON, "impersonationEmail", "admin@test.com"))
+                .when().put("/api/v1/settings/google-workspace").then().statusCode(200);
+
+        given().contentType("application/json").body(Map.of())
+                .when().put("/api/v1/settings/google-workspace").then().statusCode(400);
+
+        assertThat(settingsSvc.get().googleWsImpersonationEmail).isEqualTo("admin@test.com");
+        assertThat(settingsSvc.get().googleWsServiceAccountJson).isNotNull();
     }
 }
