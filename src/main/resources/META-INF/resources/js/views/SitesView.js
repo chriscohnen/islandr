@@ -441,7 +441,7 @@ export default defineComponent({
 
     <!-- Import the networks a site gateway already routes -->
     <div v-if="importModal" class="modal-backdrop" @click.self="closeImport">
-      <div class="modal" style="max-width: 780px">
+      <div class="modal" role="dialog" aria-modal="true" style="max-width: 780px">
         <div class="modal-header">
           <h2>{{ t('sites.import_title') }}</h2>
           <button class="btn btn-ghost btn-sm" @click="closeImport">✕</button>
@@ -537,7 +537,7 @@ export default defineComponent({
     </div>
 
     <div v-if="modal" class="modal-backdrop" @click.self="closeModal">
-      <div class="modal">
+      <div class="modal" role="dialog" aria-modal="true">
         <div class="modal-header">
           <h2>{{ modal === 'create' ? t('sites.modal_create') : t('sites.modal_edit') }}</h2>
           <button class="btn btn-ghost btn-sm" @click="closeModal">✕</button>

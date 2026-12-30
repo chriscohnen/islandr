@@ -254,7 +254,9 @@ public class AcmeService {
      *  publish the TXT record, wait a fixed propagation delay, notify, poll,
      *  then always remove the record again regardless of outcome. Provider/
      *  token validity is already checked by {@link #validateDnsConfig} before
-     *  this is ever called. */
+     *  this is ever called. The ACME server always asks for
+     *  {@code _acme-challenge.<domain>} and follows a CNAME there, so with a
+     *  delegated name only that name is written; the domain's own zone is not touched. */
     private void respondToDns01Challenge(AcmeClient client, String authzUrl, String thumbprint,
                                           String domain, AcmeSettingsStore.DnsChallengeConfig dnsCfg) throws Exception {
         DnsProvider provider = new CloudflareDnsProvider(http, dnsCfg.apiToken());
@@ -263,19 +265,20 @@ public class AcmeService {
         String challengeUrl = dns01.get("url").asText();
         String digest = base64UrlSha256(dns01.get("token").asText() + "." + thumbprint);
 
-        String recordRef = provider.createTxtRecord(domain, digest);
+        String recordName = dnsCfg.challengeName() != null ? dnsCfg.challengeName() : standardRecordName(domain);
+        String recordRef = provider.createTxtRecord(recordName, digest);
         try {
             sleep(dnsPropagationWait);
             client.post(challengeUrl, Map.of());
             pollUntil(client, authzUrl, "valid", body -> "valid".equals(body.get("status").asText()) ? "done" : null);
         } finally {
             try {
-                provider.deleteTxtRecord(domain, recordRef);
+                provider.deleteTxtRecord(recordName, recordRef);
             } catch (Exception e) {
                 // Best-effort cleanup — a stale TXT record left behind is a
                 // minor annoyance, not worth failing an otherwise-successful
                 // issuance over.
-                LOG.warnf("ACME: could not remove dns-01 TXT record for %s (leaving it behind): %s", domain, e.getMessage());
+                LOG.warnf("ACME: could not remove dns-01 TXT record %s (leaving it behind): %s", recordName, e.getMessage());
             }
         }
     }
@@ -289,8 +292,12 @@ public class AcmeService {
         JsonNode dns01 = findChallenge(client, authzUrl, "dns-01");
         String challengeUrl = dns01.get("url").asText();
         String digest = base64UrlSha256(dns01.get("token").asText() + "." + thumbprint);
-        String recordName = "_acme-challenge." + domain;
+        String recordName = standardRecordName(domain);
         store.persistManualDnsPending(recordName, digest, orderUrl, authzUrl, challengeUrl, finalizeUrl);
+    }
+
+    private static String standardRecordName(String domain) {
+        return "_acme-challenge." + domain;
     }
 
     private static JsonNode findChallenge(AcmeClient client, String authzUrl, String type) {

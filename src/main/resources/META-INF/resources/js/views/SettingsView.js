@@ -3,6 +3,7 @@ import { t, locale, formatDate } from "/js/i18n.js";
 import { Icon } from "/js/Icons.js";
 import { registerSecurityKey } from "/js/webauthnClient.js";
 import { confirmDialog } from "/js/confirmDialog.js";
+import { cloudflareTokenUrl } from "/js/cloudflareToken.js";
 
 // Public resolvers offered as one-click fill-ins for the client-DNS field —
 // IPv4 and IPv6 addresses toggle independently, so dual-stack setups (wgSubnet6)
@@ -176,11 +177,15 @@ export default defineComponent({
       // pauses issuance and shows the TXT record to add elsewhere yourself.
       acmeChallengeType: "http-01",
       acmeDnsProvider: null,
+      acmeDnsChallengeName: null,
       acmeDnsPendingRecordName: null,
       acmeDnsPendingRecordValue: null,
       acmeChallengeTypeInput: "http-01",
       acmeDnsProviderInput: "cloudflare",
       acmeDnsApiTokenInput: "",
+      // Name the check record is written under when _acme-challenge.<domain> is a
+      // CNAME into another zone, so the token never reaches the domain's own zone.
+      acmeDnsChallengeNameInput: "",
       dnsContinuing: false,
       dnsCopyState: "idle",
       // Pure layout split — "letsencrypt" | "origin". Defaults to whichever
@@ -448,6 +453,7 @@ export default defineComponent({
     },
 
     t(key, vars) { return t(key, vars); },
+    cloudflareTokenUrl,
     // Same "paste a 'lat, lng' pair, split into both fields" convenience the
     // site-peer form already has (peerModal.js#pasteSiteCoordinates) — the
     // hub-location fields never got it, so a paste here either dropped the
@@ -538,6 +544,8 @@ export default defineComponent({
         this.acmeLastError = s.acmeLastError || null;
         this.acmeChallengeType = s.acmeChallengeType || "http-01";
         this.acmeDnsProvider = s.acmeDnsProvider || null;
+        this.acmeDnsChallengeName = s.acmeDnsChallengeName || null;
+        this.acmeDnsChallengeNameInput = s.acmeDnsChallengeName || "";
         this.acmeDnsPendingRecordName = s.acmeDnsPendingRecordName || null;
         this.acmeDnsPendingRecordValue = s.acmeDnsPendingRecordValue || null;
         this.pendingCsrPem = s.pendingCsrPem || null;
@@ -785,6 +793,9 @@ export default defineComponent({
             dnsProvider: this.acmeChallengeTypeInput === "dns-01" ? this.acmeDnsProviderInput : null,
             dnsApiToken: (this.acmeChallengeTypeInput === "dns-01" && this.acmeDnsProviderInput === "cloudflare"
               && this.acmeDnsApiTokenInput.trim()) ? this.acmeDnsApiTokenInput.trim() : null,
+            // Unlike the token, an empty field means "no longer delegated".
+            dnsChallengeName: (this.acmeChallengeTypeInput === "dns-01" && this.acmeDnsProviderInput === "cloudflare")
+              ? this.acmeDnsChallengeNameInput.trim() : null,
           }),
         });
         if (!res.ok) {
@@ -801,6 +812,7 @@ export default defineComponent({
         this.acmeLastError = s.acmeLastError || null;
         this.acmeChallengeType = s.acmeChallengeType || "http-01";
         this.acmeDnsProvider = s.acmeDnsProvider || null;
+        this.acmeDnsChallengeName = s.acmeDnsChallengeName || null;
         this.acmeDnsPendingRecordName = s.acmeDnsPendingRecordName || null;
         this.acmeDnsPendingRecordValue = s.acmeDnsPendingRecordValue || null;
         this.pendingCsrPem = s.pendingCsrPem || null;
@@ -851,10 +863,12 @@ export default defineComponent({
         this.acmeLastError = s.acmeLastError || null;
         this.acmeChallengeType = s.acmeChallengeType || "http-01";
         this.acmeDnsProvider = s.acmeDnsProvider || null;
+        this.acmeDnsChallengeName = s.acmeDnsChallengeName || null;
         this.acmeDnsPendingRecordName = s.acmeDnsPendingRecordName || null;
         this.acmeDnsPendingRecordValue = s.acmeDnsPendingRecordValue || null;
         this.acmeChallengeTypeInput = "http-01";
         this.acmeDnsProviderInput = "cloudflare";
+        this.acmeDnsChallengeNameInput = s.acmeDnsChallengeName || "";
         this.tlsInfo = t("settings.acme_cancelled");
       } catch (e) {
         this.tlsError = t("settings.acme_enable_error", { error: e.message });
@@ -883,6 +897,7 @@ export default defineComponent({
         this.acmeLastError = s.acmeLastError || null;
         this.acmeChallengeType = s.acmeChallengeType || "http-01";
         this.acmeDnsProvider = s.acmeDnsProvider || null;
+        this.acmeDnsChallengeName = s.acmeDnsChallengeName || null;
         this.acmeDnsPendingRecordName = s.acmeDnsPendingRecordName || null;
         this.acmeDnsPendingRecordValue = s.acmeDnsPendingRecordValue || null;
         if (s.acmeLastError) {
@@ -1756,6 +1771,7 @@ export default defineComponent({
             <div style="margin-top: var(--space-3); padding: var(--space-3); background: var(--surface-2); border-radius: var(--radius-md); display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm)">
               <div v-if="acmeLastRenewalAt"><span class="muted">{{ t('settings.acme_last_renewal') }}</span> <span class="mono">{{ formatDate(acmeLastRenewalAt) }}</span></div>
               <div v-if="acmeLastAttemptAt"><span class="muted">{{ t('settings.acme_last_attempt') }}</span> <span class="mono">{{ formatDate(acmeLastAttemptAt) }}</span></div>
+              <div v-if="acmeChallengeType === 'dns-01' && acmeDnsProvider === 'cloudflare' && acmeDnsChallengeName"><span class="muted">{{ t('settings.acme_dns_name_active') }}</span> <span style="font-family: var(--font-mono); overflow-wrap: anywhere">{{ acmeDnsChallengeName }}</span></div>
               <div v-if="acmeLastError" style="color: var(--status-error)">{{ t('settings.acme_last_error') }} {{ acmeLastError }}</div>
             </div>
             <div style="margin-top: var(--space-3); display: flex; gap: var(--space-2)">
@@ -1816,9 +1832,25 @@ export default defineComponent({
               </select>
             </div>
             <div class="field" v-if="acmeChallengeTypeInput === 'dns-01' && acmeDnsProviderInput === 'cloudflare'">
+              <label for="acme-dns-name">{{ t('settings.acme_field_dns_name') }}</label>
+              <input id="acme-dns-name" class="input mono" v-model="acmeDnsChallengeNameInput" placeholder="vpn.acme.example.net"
+                     autocapitalize="off" autocomplete="off" spellcheck="false" aria-describedby="acme-dns-name-hint" />
+              <div class="field-hint" id="acme-dns-name-hint">{{ t('settings.acme_dns_name_hint') }}</div>
+              <div v-if="acmeDomainInput.trim() && acmeDnsChallengeNameInput.trim()"
+                   style="margin-top: var(--space-2); padding: var(--space-3); background: var(--surface-2); border-radius: var(--radius-md); font-size: var(--text-sm)">
+                <div>{{ t('settings.acme_dns_name_cname') }}</div>
+                <div style="margin-top: var(--space-2); font-family: var(--font-mono); overflow-wrap: anywhere">_acme-challenge.{{ acmeDomainInput.trim() }} CNAME {{ acmeDnsChallengeNameInput.trim() }}</div>
+              </div>
+            </div>
+            <div class="field" v-if="acmeChallengeTypeInput === 'dns-01' && acmeDnsProviderInput === 'cloudflare'">
               <label for="acme-dns-token">{{ t('settings.acme_field_dns_token') }}</label>
               <input id="acme-dns-token" class="input mono" type="password" v-model="acmeDnsApiTokenInput" placeholder="•••••••••" />
-              <div class="field-hint">{{ t('settings.acme_dns_token_hint') }}</div>
+              <div class="field-hint">
+                {{ t('settings.acme_dns_token_hint') }}
+                <a :href="cloudflareTokenUrl(acmeDomainInput)" target="_blank" rel="noopener noreferrer"
+                   style="white-space: nowrap">{{ t('settings.acme_dns_token_link') }}<Icon name="external-link" :size="12" style="margin-left: 4px; vertical-align: -1px" /></a>
+              </div>
+              <div class="field-hint">{{ t('settings.acme_dns_token_link_hint') }}</div>
             </div>
             <div class="field-hint" v-if="acmeChallengeTypeInput === 'dns-01' && acmeDnsProviderInput === 'manual'">
               {{ t('settings.acme_dns_provider_manual_hint') }}

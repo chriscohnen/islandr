@@ -64,6 +64,7 @@ public class DashboardResource {
 
     @PersistenceContext EntityManager em;
     @jakarta.inject.Inject HostHealthSampler hostHealth;
+    @jakarta.inject.Inject OperationsCheck operations;
     @jakarta.inject.Inject de.chriscohnen.islandr.wg.WgAdapter wg;
     @jakarta.inject.Inject de.chriscohnen.islandr.dns.DnsQueryHandler dns;
     @jakarta.inject.Inject de.chriscohnen.islandr.dns.DnsResolverService dnsResolver;
@@ -315,7 +316,15 @@ public class DashboardResource {
                 new DashboardDto.ResourceStats(siteTotal, resTotal, portTotal),
                 setup, firewallStatus, audit, peers, topology, hostHealth.latest(), dnsStatsOut,
                 trafficStatsOut(), trafficSeriesOut(), hostHealth.history(),
-                dnsStats.series(TRAFFIC_SERIES_MINUTES));
+                dnsStats.series(TRAFFIC_SERIES_MINUTES), operations.run(Instant.now()));
+    }
+
+    /** What needs a look, on its own: an open dashboard asks for it once a minute. */
+    @GET
+    @Path("/operations")
+    public OperationsCheck.Result operations(@Context ContainerRequestContext ctx) {
+        Auth.requireAdmin(ctx);
+        return operations.run(Instant.now());
     }
 
     /** Minutes the traffic mini graph covers. */

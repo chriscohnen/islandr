@@ -1,7 +1,7 @@
 import { defineComponent } from "vue";
 import { peerModalMixin, peerModalTemplate } from "/js/peerModal.js";
 import { Icon } from "/js/Icons.js";
-import { t, locale, formatDate, formatDay } from "/js/i18n.js";
+import { t, locale, relativeTime, formatDate, formatDay } from "/js/i18n.js";
 import { connectionBadgeClass, connectionLabelKey } from "/js/peerStatus.js";
 import { onEscape } from "/js/keyboard.js";
 import { hub, loadHub } from "/js/hub.js";
@@ -129,6 +129,8 @@ export default defineComponent({
     },
   },
   async mounted() {
+    if (this.$route.query.user) this.filterUserId = this.$route.query.user;
+    if (this.$route.query.q) this.search = this.$route.query.q;
     loadHub();
     // Needed for the hub badge on each row, so it must be there before the
     // first render — not only once a peer modal opens.
@@ -388,6 +390,7 @@ export default defineComponent({
                server: t('peers.dev_server'), other: t('peers.dev_other') }[p.deviceType]
              || t('peers.dev_other');
     },
+    relativeTime(iso) { return relativeTime(iso); },
     formatDate(iso) { return formatDate(iso); },
     formatDay(iso) { return formatDay(iso); },
     /** peers-list-at-a-glance: the 14-day activity of one peer as bar heights
@@ -451,7 +454,15 @@ export default defineComponent({
 
     <div v-if="error" class="error-banner">{{ error }}</div>
 
-    <div v-if="loading" class="muted">{{ t('common.loading') }}</div>
+    <div v-if="loading" style="display: flex; flex-direction: column; gap: var(--space-3)">
+      <div v-for="i in 5" :key="i" style="display: flex; gap: var(--space-4); align-items: center">
+        <div class="skeleton" style="width: 24px; height: 24px; border-radius: var(--radius-full)"></div>
+        <div class="skeleton" style="flex: 2; height: 14px"></div>
+        <div class="skeleton" style="flex: 1; height: 14px"></div>
+        <div class="skeleton" style="width: 60px; height: 14px"></div>
+        <div class="skeleton" style="flex: 1; height: 14px"></div>
+      </div>
+    </div>
 
     <div v-else-if="peers.length === 0" class="empty-state">
       <h2>{{ t('peers.empty_title') }}</h2>
@@ -542,7 +553,7 @@ export default defineComponent({
               → {{ p.siteAllowedCidrs }}
             </div>
           </td>
-          <td class="muted">{{ formatDate(p.updatedAt) }}</td>
+          <td class="muted" :title="formatDate(p.updatedAt)">{{ relativeTime(p.updatedAt) }}</td>
           <td>
             <span v-if="!p.enabled" class="badge badge-neutral">
               <span class="dot"></span>{{ t('peers.status_disabled') }}
@@ -573,7 +584,7 @@ export default defineComponent({
               </span>
             </div>
           </td>
-          <td class="muted">{{ p.lastSeenAt ? formatDate(p.lastSeenAt) : "—" }}</td>
+          <td class="muted" :title="p.lastSeenAt ? formatDate(p.lastSeenAt) : ''">{{ p.lastSeenAt ? relativeTime(p.lastSeenAt) : "—" }}</td>
           <td>
             <!-- peers-list-at-a-glance: 14 days of activity, scaled per peer.
                  A bar of zero height still draws its baseline, so a quiet day
@@ -596,7 +607,7 @@ export default defineComponent({
 
     <!-- Optional reason when disabling a peer (#47) -->
     <div v-if="disableReasonPeer" class="modal-backdrop" @click.self="disableReasonPeer = null">
-      <div class="modal">
+      <div class="modal" role="dialog" aria-modal="true">
         <div class="modal-header">
           <h2>{{ t('peers.disable_reason_title') }}</h2>
           <button class="btn btn-ghost btn-sm" @click="disableReasonPeer = null">✕</button>
@@ -619,7 +630,7 @@ export default defineComponent({
 
     <!-- wg import modal -->
     <div v-if="importModal" class="modal-backdrop" @click.self="closeImport">
-      <div class="modal" style="max-width: 880px">
+      <div class="modal" role="dialog" aria-modal="true" style="max-width: 880px">
         <div class="modal-header">
           <h2>{{ t('peers.import_title', { iface: wgInterface }) }}</h2>
           <button class="btn btn-ghost btn-sm" @click="closeImport">✕</button>

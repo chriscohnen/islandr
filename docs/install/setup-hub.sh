@@ -211,11 +211,16 @@ if [[ -n "$ISLANDR_BINARY" ]]; then
 else
     command -v curl >/dev/null 2>&1 || fail "curl is not installed." "sudo apt-get install -y curl"
 
+    # Name the release behind "latest": what the sudoers file may contain
+    # depends on it (step 4).
     if [[ "$ISLANDR_VERSION" == "latest" ]]; then
-        BASE="https://github.com/$REPO/releases/latest/download"
-    else
-        BASE="https://github.com/$REPO/releases/download/$ISLANDR_VERSION"
+        LATEST_URL="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" || true)"
+        ISLANDR_VERSION="${LATEST_URL##*/}"
+        [[ "$ISLANDR_VERSION" == v[0-9]* ]] || fail "Could not find the latest release." \
+            "Check that this host can reach github.com, or name a version:" \
+            "  sudo ISLANDR_VERSION=v1.8.0 bash setup-hub.sh"
     fi
+    BASE="https://github.com/$REPO/releases/download/$ISLANDR_VERSION"
     ASSET="islandr-runner-linux-$ARCH"
 
     echo "  Downloading $ASSET ($ISLANDR_VERSION)..."
@@ -289,6 +294,111 @@ install -o islandr -g islandr -m 0755 "$STAGED" /opt/islandr/islandr
 # ---------------------------------------------------------------------------
 echo ">>> 4/8 sudoers entry (interface: $WG_INTERFACE)"
 
+# Whether the release being installed is older than $1. A local binary counts as
+# current: its version cannot be read from outside.
+older_than() {
+    [[ -z "$ISLANDR_BINARY" ]] || return 1
+    local v="${ISLANDR_VERSION#v}"
+    [[ "$v" != "$1" && "$(printf '%s\n' "$v" "$1" | sort -V | head -1)" == "$v" ]]
+}
+
+# Peer changes go through a root-owned helper that checks every argument.
+# `wg set <interface> *` would also allow `preshared-key <any root-only file>`,
+# which `wg show ... dump` then prints. Releases before 1.8.0 do not know the
+# helper and call wg themselves. They get the old grant and no helper: Islandr
+# uses the helper as soon as it is there, so one without its sudoers line would
+# stop every peer change after an update.
+WG_HELPER=/usr/local/libexec/islandr-wg
+if older_than 1.8.0; then
+    WG_SET="$WG_BIN set $WG_INTERFACE"
+    echo "  $ISLANDR_VERSION changes peers with wg directly; granting 'wg set $WG_INTERFACE *'."
+    echo "  After an update to 1.8.0 or later, narrow it: docs/install.md, \"Narrowing the wg grant\"."
+else
+    WG_SET="$WG_HELPER set $WG_INTERFACE"
+    install -d -m 0755 -o root -g root /usr/local/libexec
+    # docs/install/islandr-wg, inline because this script is downloaded on its
+    # own. A test keeps the two equal.
+    cat > "$WG_HELPER" <<'ISLANDR_WG'
+#!/bin/bash -p
+#
+# islandr-wg — changes WireGuard peers for the islandr service, nothing else.
+#
+# Installed as /usr/local/libexec/islandr-wg, owned by root. The sudoers file
+# lets the islandr user run this instead of `wg set <interface> *`, because that
+# wildcard also allows `preshared-key <any file>`: wg reads the file as root,
+# and `wg show <interface> dump` prints what it read (ADR-0011).
+#
+#   islandr-wg set <interface> peer <key> remove
+#   islandr-wg set <interface> peer <key> allowed-ips <cidr>[,<cidr>...]
+#   islandr-wg set <interface> peer <key> preshared-key /dev/stdin allowed-ips <...>
+#   islandr-wg set <interface> peer <key> preshared-key /dev/null  allowed-ips <...>
+#
+# The preshared key arrives on standard input, never as a path: a path could be
+# a symlink, or be swapped between the check and the read. /dev/null clears it.
+#
+# Assume the caller is hostile. Nothing read from standard input is printed.
+
+set -euo pipefail
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+LC_ALL=C
+export PATH LC_ALL
+
+refuse() {
+    echo "islandr-wg: refused: $1" >&2
+    exit 2
+}
+
+# 32 bytes in base64, in the one spelling wg accepts.
+KEY_FORMAT='^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$'
+CIDR='[0-9A-Fa-f.:]+/[0-9]{1,3}'
+CIDRS_FORMAT="^$CIDR(,$CIDR)*\$"
+# wg-quick's rule for interface names; the first character rules out options.
+INTERFACE_FORMAT='^[A-Za-z0-9_][A-Za-z0-9_=+.-]{0,14}$'
+
+[[ $# -ge 5 && "$1" == set && "$3" == peer ]] || refuse "only 'set <interface> peer <key> ...' is allowed"
+[[ "$2" =~ $INTERFACE_FORMAT ]] || refuse "not an interface name"
+[[ "$4" =~ $KEY_FORMAT ]] || refuse "not a public key"
+PEER=(set "$2" peer "$4")
+shift 4
+
+if [[ $# -eq 1 && "$1" == remove ]]; then
+    exec wg "${PEER[@]}" remove
+fi
+
+if [[ $# -eq 2 && "$1" == allowed-ips ]]; then
+    [[ "$2" =~ $CIDRS_FORMAT ]] || refuse "not a list of networks"
+    exec wg "${PEER[@]}" allowed-ips "$2"
+fi
+
+if [[ $# -eq 4 && "$1" == preshared-key && "$3" == allowed-ips ]]; then
+    [[ "$4" =~ $CIDRS_FORMAT ]] || refuse "not a list of networks"
+    case "$2" in
+        /dev/null)
+            exec wg "${PEER[@]}" preshared-key /dev/null allowed-ips "$4"
+            ;;
+        /dev/stdin)
+            # Read it here and hand it on through a pipe of our own. wg would
+            # reopen the caller's /dev/stdin as root, whatever that points to;
+            # and under the AppArmor profile of Ubuntu 26.04 it can only open a
+            # pipe that root owns (ADR-0034).
+            PSK=""
+            IFS= read -r -t 5 -n 64 PSK 2>/dev/null || true
+            [[ "$PSK" =~ $KEY_FORMAT ]] || refuse "standard input is not a preshared key"
+            printf '%s\n' "$PSK" | wg "${PEER[@]}" preshared-key /dev/stdin allowed-ips "$4"
+            exit
+            ;;
+        *)
+            refuse "a preshared key is read from standard input only"
+            ;;
+    esac
+fi
+
+refuse "only remove, allowed-ips and preshared-key are allowed"
+ISLANDR_WG
+    chown root:root "$WG_HELPER"
+    chmod 0755 "$WG_HELPER"
+fi
+
 # The file nft may read. Islandr stages its ruleset at one fixed path,
 # /var/lib/islandr/islandr-nft-current.nft. Releases before 1.2.0 used a fresh
 # islandr-nft-<random>.nft per call, so the grant has always been a pattern —
@@ -308,9 +418,7 @@ if ! visudo -c -f "$SUDOERS_PROBE" >/dev/null 2>&1; then
     NFT_STAGED="$NFT_STAGED_EXACT"
     echo "  This host's sudo does not accept a pattern in a command argument (sudo-rs);"
     echo "  granting the exact staging path instead."
-    PINNED="${ISLANDR_VERSION#v}"
-    if [[ "$ISLANDR_VERSION" != "latest" && -z "$ISLANDR_BINARY" ]] \
-       && [[ "$(printf '%s\n' "$PINNED" 1.2.0 | sort -V | head -1)" == "$PINNED" && "$PINNED" != 1.2.0 ]]; then
+    if older_than 1.2.0; then
         echo "  NOTE: $ISLANDR_VERSION stages its ruleset under another name and cannot"
         echo "        apply firewall rules on this host. Use 1.2.0 or later here."
     fi
@@ -325,13 +433,14 @@ islandr ALL=(root) NOPASSWD: $NFT_BIN -c -f $NFT_STAGED
 islandr ALL=(root) NOPASSWD: $NFT_BIN -f $NFT_STAGED
 islandr ALL=(root) NOPASSWD: $NFT_BIN delete table inet islandr
 # Read-only: lets Islandr see other firewalls (ufw, Docker) whose forward chain
-# can still drop what it accepts. Without this line the check is skipped.
+# can still drop what it accepts, and notice changes made to its own table by
+# hand. Without this line both checks are skipped.
 islandr ALL=(root) NOPASSWD: $NFT_BIN -j list ruleset
 # Hands over from the fail-closed boot ruleset to islandr's own (ADR-0031).
 # islandr never creates this table, it only removes it once its own is live.
 islandr ALL=(root) NOPASSWD: $NFT_BIN list table inet islandr-boot
 islandr ALL=(root) NOPASSWD: $NFT_BIN delete table inet islandr-boot
-islandr ALL=(root) NOPASSWD: $WG_BIN set $WG_INTERFACE *
+islandr ALL=(root) NOPASSWD: $WG_SET *
 islandr ALL=(root) NOPASSWD: $WG_BIN show $WG_INTERFACE dump
 # Network diagnostics (ADR-0025) need no entry: ping and tracepath do not run
 # through sudo. See hardening.md if pings fail with "Operation not permitted".
@@ -652,6 +761,9 @@ else
     echo ""
 fi
 
+HELPER_LINE=""
+[[ ! -x "$WG_HELPER" ]] || HELPER_LINE="  $WG_HELPER     checks and applies peer changes"$'\n'
+
 cat <<SUMMARY
 
 ====================================================================
@@ -662,7 +774,7 @@ Installed files
   /var/lib/islandr/data/islandr.db  SQLite database (created on first start)
   /etc/default/islandr              configuration (0640, root:islandr)
   /etc/sudoers.d/islandr            scoped sudo for $NFT_BIN + $WG_BIN
-  /etc/systemd/system/islandr.service
+$HELPER_LINE  /etc/systemd/system/islandr.service
   /var/lib/islandr                  service user home / working directory
 
 Firewall writes are PAUSED (dry-run)
@@ -707,6 +819,7 @@ WireGuard state (islandr manages the peers on this interface)
 Removing it again
   sudo systemctl disable --now islandr
   sudo rm /etc/systemd/system/islandr.service /etc/sudoers.d/islandr /etc/default/islandr
+  sudo rm -f $WG_HELPER
   sudo systemctl daemon-reload
   sudo rm -rf /opt/islandr /var/lib/islandr   # deletes the database too
   sudo userdel islandr

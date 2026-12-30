@@ -151,13 +151,24 @@ public class BackupService {
 
     /** True when the schedule says a backup is due right now. */
     boolean scheduledBackupDue(Instant now) {
-        // Read-only on purpose: this runs every minute, including right at startup, and
-        // must never be the writer that makes another startup transaction fail with
-        // SQLITE_BUSY. No row yet means no schedule was ever set.
-        BackupConfig c = BackupConfig.findById(BackupConfig.SINGLETON_ID);
+        // Read-only on purpose: this runs every minute, including right at startup. No row yet
+        // means no schedule was ever set. In a transaction of its own, because outside one the
+        // caller's session may still hold the row from before the last run.
+        BackupConfig c = io.quarkus.narayana.jta.QuarkusTransaction.requiringNew()
+                .call(() -> BackupConfig.findById(BackupConfig.SINGLETON_ID));
         if (c == null) return false;
         return BackupSchedule.due(now, c.schedule, LocalTime.parse(c.scheduleTime), c.scheduleDay,
                 ZoneId.systemDefault(), c.scheduleSince, c.lastRunAt);
+    }
+
+    /** How the automatic backup is doing. */
+    public record ScheduleHealth(boolean overdue, boolean lastRunFailed, Instant lastRunAt) {}
+
+    /** Null when no schedule is set. Overdue: a slot passed more than {@code grace} ago without a run. */
+    public ScheduleHealth scheduleHealth(Instant now, java.time.Duration grace) {
+        BackupConfig c = BackupConfig.findById(BackupConfig.SINGLETON_ID);
+        if (c == null || BackupSchedule.OFF.equals(c.schedule)) return null;
+        return new ScheduleHealth(scheduledBackupDue(now.minus(grace)), Boolean.FALSE.equals(c.lastRunOk), c.lastRunAt);
     }
 
     /** Runs a backup and remembers how it went, so the page can say. */

@@ -63,7 +63,7 @@ class RuleBuilderGrantValidUntilTest {
 
     @Transactional
     String ruleset() {
-        return builder.build().rulesetText();
+        return RulesetTexts.withoutMarks(builder.build().rulesetText());
     }
 
     private static final String RULE = "10.93.0.10 tcp dport 22 accept";

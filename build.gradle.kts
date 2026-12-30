@@ -14,11 +14,6 @@ val quarkusPlatformGroupId: String by project
 val quarkusPlatformArtifactId: String by project
 val quarkusPlatformVersion: String by project
 
-// When building SQLite-only (e.g. native), activate the "sqlite" profile to
-// exclude the PostgreSQL driver (~10-12 MB in the native binary):
-//   ./gradlew build -Psqlite -Dquarkus.native.enabled=true ...
-val sqliteOnly = project.hasProperty("sqlite")
-
 dependencies {
     // Quarkus BOM — keeps all extension versions aligned
     implementation(enforcedPlatform("$quarkusPlatformGroupId:$quarkusPlatformArtifactId:$quarkusPlatformVersion"))
@@ -46,16 +41,6 @@ dependencies {
 
     // Persistence — Panache active record + JDBC
     implementation("io.quarkus:quarkus-hibernate-orm-panache")
-    if (!sqliteOnly) {
-        // PostgreSQL driver — omitted from the -Psqlite native build to save ~10-12 MB.
-        // Include it for local dev / JVM runs so the datasource switching in
-        // application.properties keeps working without extra config.
-        implementation("io.quarkus:quarkus-jdbc-postgresql")
-        // NOTE: a plain implementation("org.postgresql:postgresql:42.7.11") version
-        // declaration here does NOT win — enforcedPlatform (below) silently pulls it
-        // back down to the BOM's 42.7.8. The actual override lives in the
-        // resolutionStrategy.eachDependency block, same mechanism as the Netty force.
-    }
     implementation("io.quarkus:quarkus-flyway")
 
     // SQLite via xerial — not an official Quarkus extension; pulled in directly.
@@ -102,7 +87,7 @@ dependencies {
 // broke a Vert.x GraalVM substitution while the JVM tests passed.
 
 group = "de.chriscohnen.islandr"
-version = "1.7.1"
+version = "1.8.0"
 
 java {
     sourceCompatibility = JavaVersion.VERSION_25
@@ -144,21 +129,14 @@ tasks.withType<JavaCompile> {
 // JVM build (dev):
 //   ./gradlew quarkusDev
 //
-// Native build — SQLite only (CI / production, saves ~10-12 MB over JVM+PG):
-//   ./gradlew build -Psqlite \
-//                   -Dquarkus.native.enabled=true \
+// Native build (CI / production):
+//   ./gradlew build -Dquarkus.native.enabled=true \
 //                   -Dquarkus.native.container-build=true
-//   The -Psqlite flag drops quarkus-jdbc-postgresql from the dependency tree.
 //   -Dquarkus.native.container-build pulls a Mandrel container so no local
 //   GraalVM is needed. Result: build/islandr-*-runner (Linux x86_64 binary).
 //   CI pins the builder image to a dated tag (ci.yml, Mandrel 25.0.5.0 on
 //   JDK 25) instead of the moving jdk-25 tag, so a release states which JDK
 //   trust store it carries; bump the date deliberately.
-//
-// Native build — with PostgreSQL (when migrating off SQLite, see ADR-0004):
-//   ./gradlew build -Dquarkus.native.enabled=true \
-//                   -Dquarkus.native.container-build=true
-//   (omit -Psqlite so the PG driver is included)
 //
 // SQLite (xerial) loads a native .so/.dylib at runtime — Quarkus knows how to
 // register it for native-image via the JNI extension. If a fresh native build

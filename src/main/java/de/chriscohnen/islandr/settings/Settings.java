@@ -251,6 +251,13 @@ public class Settings extends PanacheEntityBase {
     @Column(name = "acme_dns_api_token", columnDefinition = "TEXT")
     public String acmeDnsApiToken;
 
+    // Name the provider writes the check record under when the admin has made
+    // _acme-challenge.<acmeDomain> a CNAME into another zone; null = that
+    // standard name itself. Lets acmeDnsApiToken be limited to a zone that
+    // holds nothing else (R-167).
+    @Column(name = "acme_dns_challenge_name", length = 253)
+    public String acmeDnsChallengeName;
+
     // "manual" provider (no API automation) pending state — the TXT record to
     // show the admin, and the ACME order/authz/challenge/finalize URLs needed
     // to resume once they've added it and click "Continue". Non-null

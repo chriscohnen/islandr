@@ -9,6 +9,8 @@ import jakarta.ws.rs.WebApplicationException;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 @ApplicationScoped
 public class SettingsService {
@@ -102,7 +104,7 @@ public class SettingsService {
                 ? (s.dnsResolverEnabled ? DEFAULT_DNS_RESOLVER_ZONE : null)
                 : req.dnsResolverZone().strip();
         s.dnsHubAlias = (req.dnsHubAlias() == null || req.dnsHubAlias().isBlank())
-                ? null : req.dnsHubAlias().strip().toLowerCase(java.util.Locale.ROOT);
+                ? null : req.dnsHubAlias().strip().toLowerCase(Locale.ROOT);
         s.dnsResolverUpstream = (req.dnsResolverUpstream() == null || req.dnsResolverUpstream().isBlank())
                 ? null : req.dnsResolverUpstream().strip();
         s.dnsResolveAllResourcesAndPeers = req.dnsResolveAllResourcesAndPeers();
@@ -123,9 +125,11 @@ public class SettingsService {
      *  optional and "keep the existing value if omitted or blank" — so
      *  re-enabling with just a new domain doesn't force re-entering a DNS
      *  provider token that's already on file. {@code dnsApiToken} is meaningless
-     *  (and ignored) for the "manual" provider, which needs no API access. */
+     *  (and ignored) for the "manual" provider, which needs no API access.
+     *  {@code dnsChallengeName} is kept when omitted, but blank clears it. */
     @Transactional
-    public Settings enableAcme(String domain, String challengeType, String dnsProvider, String dnsApiToken, String actor) {
+    public Settings enableAcme(String domain, String challengeType, String dnsProvider, String dnsApiToken,
+                               String dnsChallengeName, String actor) {
         Settings s = get();
         s.tlsMode = "acme";
         s.acmeDomain = domain.strip();
@@ -146,6 +150,9 @@ public class SettingsService {
         if (dnsApiToken != null && !dnsApiToken.isBlank()) {
             s.acmeDnsApiToken = encSvc.isConfigured() ? encSvc.encrypt(dnsApiToken) : dnsApiToken;
         }
+        if (dnsChallengeName != null) {
+            s.acmeDnsChallengeName = dnsChallengeName.isBlank() ? null : dnsName(dnsChallengeName);
+        }
         if ("dns-01".equals(s.acmeChallengeType) && "cloudflare".equals(s.acmeDnsProvider) && s.acmeDnsApiToken == null) {
             throw badRequest("dns-01 with the cloudflare provider needs an API token");
         }
@@ -157,6 +164,21 @@ public class SettingsService {
         s.updatedAt = Instant.now();
         s.updatedBy = actor;
         return s;
+    }
+
+    /** Two labels or more of letters, digits, hyphens and underscores, each at most 63
+     *  long and not hyphenated at an end; at most 253 in total. The name ends up in a
+     *  provider's URL and in its zone, so anything else is refused here. */
+    private static final Pattern DNS_NAME = Pattern.compile(
+            "(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?");
+
+    private static String dnsName(String input) {
+        String name = input.strip().toLowerCase(Locale.ROOT);
+        if (name.endsWith(".")) name = name.substring(0, name.length() - 1);
+        if (!DNS_NAME.matcher(name).matches()) {
+            throw badRequest("dnsChallengeName must be a full DNS name such as vpn.acme.example.net");
+        }
+        return name;
     }
 
     private static WebApplicationException badRequest(String message) {

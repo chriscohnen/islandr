@@ -105,6 +105,7 @@ class AcmeServiceTest {
         s.acmeChallengeType = "http-01";
         s.acmeDnsProvider = null;
         s.acmeDnsApiToken = null;
+        s.acmeDnsChallengeName = null;
         s.acmeDnsPendingRecordName = null;
         s.acmeDnsPendingRecordValue = null;
         s.acmeDnsPendingOrderUrl = null;

@@ -32,7 +32,8 @@ restart:
    renewal keeps working. Where port 80 cannot be exposed at all — a CDN-fronted origin, an ISP
    that blocks it — switch the challenge to **DNS-01** ([ADR-0020](../adr/0020-dns01-challenge-with-manual-mode.md)):
    automated against Cloudflare DNS, or a manual mode that prints the TXT record to add for any
-   other provider.
+   other provider. The Cloudflare token can be kept
+   [away from your main zone](../install.md#certificate-over-dns-01-with-a-token-that-cannot-touch-your-domain).
 2. **Managed (upload)** — paste or upload a `.p12` or PEM cert + key (e.g. a Cloudflare Origin
    Certificate, or one issued by an external ACME client) via Settings. Stored in the database,
    encrypted at rest when `ISLANDR_ENCRYPTION_KEY` is configured (same mechanism as private-key

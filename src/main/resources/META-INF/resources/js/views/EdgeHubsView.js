@@ -1,6 +1,6 @@
 import { defineComponent } from "vue";
 import { Icon } from "/js/Icons.js";
-import { t, relativeTime } from "/js/i18n.js";
+import { t, relativeTime, formatDate } from "/js/i18n.js";
 import { onEscape } from "/js/keyboard.js";
 import { confirmDialog } from "/js/confirmDialog.js";
 
@@ -41,6 +41,7 @@ export default defineComponent({
       setTimeout(() => { this.idCopied = false; }, 1500);
     },
     relativeTime(iso) { return relativeTime(iso); },
+    formatDate(iso) { return formatDate(iso); },
     t,
     async load() {
       this.loading = true;
@@ -187,7 +188,7 @@ export default defineComponent({
               <span :class="['badge', h.reportState === 'ONLINE' ? 'badge-success' : 'badge-warning']" style="margin-right: var(--space-2)">
                 {{ h.reportState === 'ONLINE' ? '●' : '▲' }} {{ h.reportState === 'ONLINE' ? t('edge_hubs.state_online') : t('edge_hubs.state_stale') }}
               </span>
-              <span :title="h.lastSyncAt">{{ relativeTime(h.lastSyncAt) }}</span>
+              <span :title="formatDate(h.lastSyncAt)">{{ relativeTime(h.lastSyncAt) }}</span>
             </template>
             <div v-if="h.lastPlanSerial != null" class="muted mono" style="font-size: var(--text-xs)">{{ t('edge_hubs.plan_serial', { n: h.lastPlanSerial }) }}<span v-if="h.agentVersion"> · {{ h.agentVersion }}</span></div>
             <span v-if="h.planRejected" class="badge badge-warning" style="margin-top:4px" :title="h.planRejected">{{ t('edge_hubs.plan_rejected') }}</span>
@@ -202,7 +203,7 @@ export default defineComponent({
     </table>
 
     <div v-if="modal" class="modal-backdrop" @click.self="closeModal">
-      <div class="modal">
+      <div class="modal" role="dialog" aria-modal="true">
         <div class="modal-header">
           <h2>{{ modal === 'create' ? t('edge_hubs.modal_create') : t('edge_hubs.modal_edit') }}</h2>
           <button class="btn btn-ghost btn-sm" @click="closeModal">✕</button>

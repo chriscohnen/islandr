@@ -2,6 +2,7 @@ package de.chriscohnen.islandr.user;
 
 import de.chriscohnen.islandr.identity.AvatarFetcher;
 import de.chriscohnen.islandr.settings.SettingsService;
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -29,7 +30,7 @@ public class AvatarService {
         if (u == null) throw new NotFoundException("user not found: " + userId);
 
         if (u.avatarBytes == null && u.oidcProvider == null && settings.get().gravatarEnabled) {
-            u = fetchAndCacheGravatar(userId);
+            u = fetchAndCacheGravatar(u);
         }
         if (u.avatarBytes == null) return null;
         return new Result(u.avatarBytes, u.avatarContentType, u.avatarEtag);
@@ -89,17 +90,19 @@ public class AvatarService {
         }
     }
 
-    @Transactional
-    User fetchAndCacheGravatar(String userId) {
-        // Re-load inside the TX so changes are tracked by the open persistence context.
-        User u = User.findById(userId);
-        if (u == null) return null;
-        AvatarFetcher.Avatar a = avatars.fetchGravatar(u.email);
-        if (a == null) return u;
-        u.avatarBytes = a.bytes();
-        u.avatarContentType = a.contentType();
-        u.avatarEtag = a.etag();
-        u.avatarFetchedAt = Instant.now();
-        return u;
+    /** Asks Gravatar first and opens the transaction after: other changes must not wait for a web request. */
+    private User fetchAndCacheGravatar(User known) {
+        AvatarFetcher.Avatar a = avatars.fetchGravatar(known.email);
+        if (a == null) return known;
+        return QuarkusTransaction.joiningExisting().call(() -> {
+            // Re-load inside the TX so changes are tracked by the open persistence context.
+            User u = User.findById(known.id);
+            if (u == null) return known;
+            u.avatarBytes = a.bytes();
+            u.avatarContentType = a.contentType();
+            u.avatarEtag = a.etag();
+            u.avatarFetchedAt = Instant.now();
+            return u;
+        });
     }
 }

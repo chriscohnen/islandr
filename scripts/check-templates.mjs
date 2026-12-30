@@ -8,8 +8,9 @@
 // the page. Two classes of defect are checked here, both found in production:
 //
 //   1. Syntax — the template does not compile at all. Checked with the very
-//      Vue build the browser loads (vendor/vue.esm-browser.prod.js), so the
-//      verdict cannot drift from what actually runs.
+//      Vue build the browser loads (vendor/vue.esm-browser.prod.js), and on
+//      the string the browser gets: a backslash in the source is an escape of
+//      the backtick literal, so a regex like /^\*\./ reaches Vue as /^*./.
 //
 //   2. Out-of-scope loop variables — an element referring to a `v-for` alias
 //      it does not sit inside. This compiles fine and then throws at render
@@ -127,6 +128,9 @@ function blankInterpolations(text) {
   }
   return out;
 }
+
+/** The literal's value, with its escapes resolved — what Vue sees at runtime. */
+const cooked = (text) => new Function("return `" + text + "`")();
 
 const lineOf = (source, offset) => source.slice(0, offset).split("\n").length;
 
@@ -313,7 +317,7 @@ for (const path of jsFiles(JS_DIR)) {
   for (const tpl of extractTemplates(source)) {
     templateCount++;
     try {
-      compile(tpl.text);
+      compile(cooked(tpl.text));
     } catch (e) {
       errors.push(`${file}:${lineOf(source, tpl.offset)}  template does not compile\n    ${e.message}`);
       continue;

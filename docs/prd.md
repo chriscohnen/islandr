@@ -59,7 +59,7 @@ Technical employee, comfortable with the CLI but not an admin. Wants to download
 |----|-----------|-------------|
 | S-1 | Onboarding a new peer takes under 2 minutes from "user exists" to "QR shown" | Stopwatch on Felix's workflow |
 | S-2 | Disabling a peer drops its packets at the hub within 1 second | `tcpdump` on hub during disable click |
-| S-3 | ACL changes produce a valid nftables ruleset and zero-downtime atomic reload | `nft -c -f` validation passes; existing connections survive reload |
+| S-3 | ACL changes produce a valid nftables ruleset and zero-downtime atomic reload | `nft -c -f` validation passes; connections that are still granted survive the reload, withdrawn ones end |
 | S-4 | A non-technical end user adds a device without help | Lena onboards a phone without messaging Felix |
 | S-5 | Audit log captures every mutating action with actor, action, target, timestamp | Every state-changing API call has a corresponding audit entry |
 | S-6 | Backend runs as a single binary, no JVM install required on the hub VM | `./islandr` starts cleanly on a fresh Ubuntu 24.04 VM |

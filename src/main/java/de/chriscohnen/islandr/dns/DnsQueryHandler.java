@@ -6,6 +6,7 @@ import de.chriscohnen.islandr.acl.Site;
 import de.chriscohnen.islandr.peer.Peer;
 import de.chriscohnen.islandr.peer.PeerSelfShare;
 import de.chriscohnen.islandr.peer.IpSubnet;
+import de.chriscohnen.islandr.persistence.ReadOnly;
 import de.chriscohnen.islandr.settings.Settings;
 import de.chriscohnen.islandr.settings.SettingsService;
 import de.chriscohnen.islandr.user.User;
@@ -32,6 +33,7 @@ import java.util.Map;
  * accepted deliberately for the small-team deployment scale this targets;
  * revisit if either becomes measurably slow in practice, not preemptively.
  */
+@ReadOnly
 @ApplicationScoped
 public class DnsQueryHandler {
 

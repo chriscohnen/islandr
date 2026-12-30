@@ -15,7 +15,7 @@ What is true today:
 - CI runs SQLite only. No job starts a PostgreSQL server.
 - Several parts are SQLite-specific by construction: `ConfigTables` reads `sqlite_master` and `PRAGMA`s, the migrations V65 and V80 rebuild tables the SQLite way, the configuration export and the S3 backup restore into a SQLite file, and the tests clean up around SQLite's shared-cache locking.
 - Every installation, the company hub included, runs on SQLite. Nobody has asked for PostgreSQL.
-- `quarkus-jdbc-postgresql` is still in the build and `application.properties` still documents the `QUARKUS_DATASOURCE_*` switch. An operator who follows it gets a start that nobody has tested.
+- The PostgreSQL driver has been removed from the build. SQLite is the only JDBC driver shipped.
 
 What the workload is: one hub, one process, one WireGuard interface. The data is users, devices, networks, resources, roles, grants, an audit log and activity samples. That is megabytes, not gigabytes. What grows with an installation is the ruleset and the apply time, not the database. Running a second Islandr process against the same database does not work for a different reason: the hub's kernel and key state is local.
 

@@ -4,7 +4,7 @@ import java.util.List;
 
 public class AtlasDto {
 
-    public record UserNode(String id, String name) {}
+    public record UserNode(String id, String name, String email) {}
 
     public record ResourceNode(
             String id, String name, String type, String siteId, String siteName,

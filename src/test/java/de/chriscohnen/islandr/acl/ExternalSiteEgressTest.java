@@ -2,6 +2,7 @@ package de.chriscohnen.islandr.acl;
 
 import de.chriscohnen.islandr.auth.AdminSessionExtension;
 import de.chriscohnen.islandr.firewall.RuleBuilder;
+import de.chriscohnen.islandr.firewall.RulesetTexts;
 import de.chriscohnen.islandr.peer.Peer;
 import de.chriscohnen.islandr.settings.Settings;
 import de.chriscohnen.islandr.settings.SettingsService;
@@ -188,7 +189,8 @@ class ExternalSiteEgressTest {
         grantPort(role, partner, "203.0.113.5", 443);
         grantPort(role, lan, "10.92.0.5", 22);
 
-        String text = QuarkusTransaction.requiringNew().call(() -> rules.build().rulesetText());
+        String text = RulesetTexts.withoutMarks(
+                QuarkusTransaction.requiringNew().call(() -> rules.build().rulesetText()));
 
         String logLine = "ip daddr 203.0.113.5 tcp dport 443 ct state new limit rate 1/minute "
                 + "log prefix \"islandr-egress " + MARK + "-laptop \"";

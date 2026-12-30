@@ -76,6 +76,9 @@ public final class SettingsDto {
             // "cloudflare" | "manual" — only meaningful when acmeChallengeType is dns-01.
             // Never exposes the API token itself.
             String acmeDnsProvider,
+            // Where the check record is written when the standard name is a CNAME
+            // into another zone; null = the standard name.
+            String acmeDnsChallengeName,
             // Non-null while a "manual" dns-01 challenge is awaiting the admin adding
             // this TXT record and clicking "Continue".
             String acmeDnsPendingRecordName,
@@ -160,6 +163,7 @@ public final class SettingsDto {
                     s.acmeLastError,
                     s.acmeChallengeType,
                     s.acmeDnsProvider,
+                    s.acmeDnsChallengeName,
                     s.acmeDnsPendingRecordName,
                     s.acmeDnsPendingRecordValue,
                     s.pendingCsrPem,
@@ -213,12 +217,14 @@ public final class SettingsDto {
      *  public IP and have port 80 reachable from the internet, or validation
      *  will fail. challengeType/dnsProvider/dnsApiToken are all optional —
      *  omitted or blank means "keep whatever's already configured" (see
-     *  {@code SettingsService#enableAcme}). */
+     *  {@code SettingsService#enableAcme}). dnsChallengeName is kept when
+     *  omitted, too, but blank clears it: "no delegation" must be sayable. */
     public record AcmeRequest(
             @NotBlank String domain,
             String challengeType,
             String dnsProvider,
-            String dnsApiToken
+            String dnsApiToken,
+            String dnsChallengeName
     ) {}
 
     /** Generates a private key + CSR for the Origin Server Certificate tab (#42). */

@@ -1,6 +1,6 @@
 package de.chriscohnen.islandr.peer;
 
-import de.chriscohnen.islandr.settings.SettingsService;
+import de.chriscohnen.islandr.firewall.WritePause;
 import de.chriscohnen.islandr.wg.WgAdapter;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -27,7 +27,7 @@ public class PendingPeerRemovals {
     private static final Logger LOG = Logger.getLogger(PendingPeerRemovals.class);
 
     @Inject WgAdapter wg;
-    @Inject SettingsService settings;
+    @Inject WritePause pause;
 
     @ConfigProperty(name = "islandr.wg.interface") String wgInterface;
 
@@ -54,7 +54,7 @@ public class PendingPeerRemovals {
     public long retryAll() {
         List<PendingPeerRemoval> open = PendingPeerRemoval.listAll();
         if (open.isEmpty()) return 0;
-        if (settings.get().firewallDryRun) return open.size();
+        if (pause.active()) return open.size();
         for (PendingPeerRemoval p : open) {
             if (Peer.count("publicKey = ?1 and enabled = true", p.publicKey) > 0) {
                 p.delete();

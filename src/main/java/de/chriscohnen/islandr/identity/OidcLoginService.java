@@ -7,9 +7,9 @@ import de.chriscohnen.islandr.auth.Session;
 import de.chriscohnen.islandr.auth.SessionService;
 import de.chriscohnen.islandr.settings.SettingsService;
 import de.chriscohnen.islandr.user.User;
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import jakarta.transaction.Transactional;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ForbiddenException;
 import java.net.URLEncoder;
@@ -76,8 +76,10 @@ public class OidcLoginService {
      * Full callback handling. The session record returned is already persisted.
      * Throws {@link BadRequestException} when state mismatches, code missing,
      * or the email domain is not on the provider's allowlist.
+     *
+     * <p>The provider is asked before and after the transaction, never inside it: a slow
+     * answer would otherwise make every other change on the hub wait for this login.
      */
-    @Transactional
     public Session handleCallback(String providerKey, String code, String state,
                                   String cookieValue, String redirectUri) {
         // <state>.<nonce>.<code_verifier>, written by buildAuthorizeUrl. A cookie of
@@ -107,6 +109,16 @@ public class OidcLoginService {
             throw new BadRequestException("email domain not in allowlist for " + p.key());
         }
 
+        Session s = QuarkusTransaction.joiningExisting().call(() -> signIn(p, claims));
+        try {
+            cacheAvatar(p, s.userId, claims, tokens.accessToken());
+        } catch (RuntimeException e) {
+            LOG.warnf("photo of user %s not updated: %s", s.userId, e.getMessage());
+        }
+        return s;
+    }
+
+    private Session signIn(ResolvedOidcProvider p, IdTokenVerifier.Claims claims) {
         // Treat null as true — null can occur on rows created before V17 migration
         boolean autoProvision = settings.get().oidcAutoProvision;
         UpsertResult upsert = upsertUser(p, claims, autoProvision);
@@ -118,7 +130,6 @@ public class OidcLoginService {
         if (!u.accessAllowedAt(java.time.Instant.now())) {
             throw new ForbiddenException("access for this account is disabled or has expired");
         }
-        cacheAvatar(p, u, claims, tokens.accessToken());
         Session s = sessions.create(p.kind(), u.name, u.id, p.isCustom() ? p.key() : null);
 
         // Auto-provisioning a fresh org user is a privileged event — the
@@ -278,7 +289,7 @@ public class OidcLoginService {
         return p.isMicrosoft() || claims.emailVerified();
     }
 
-    private void cacheAvatar(ResolvedOidcProvider p, User u, IdTokenVerifier.Claims claims, String accessToken) {
+    private void cacheAvatar(ResolvedOidcProvider p, String userId, IdTokenVerifier.Claims claims, String accessToken) {
         // Precedence: if the Gravatar toggle is on AND the user has a Gravatar
         // for this email, that wins over the IdP picture. Reason: users
         // actively curate Gravatar (it's "my public face"), while OIDC photos
@@ -306,6 +317,14 @@ public class OidcLoginService {
             }
             if (a != null) source = "oidc";
         }
+        AvatarFetcher.Avatar found = a;
+        String from = source;
+        QuarkusTransaction.joiningExisting().run(() -> storeAvatar(userId, found, from));
+    }
+
+    private void storeAvatar(String userId, AvatarFetcher.Avatar a, String source) {
+        User u = User.findById(userId);
+        if (u == null) return;
         if (a == null) {
             // Neither source returned bytes. If we previously had a Gravatar
             // cached and Gravatar just went away (deleted), clear the cache

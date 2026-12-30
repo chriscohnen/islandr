@@ -641,7 +641,13 @@ export default defineComponent({
       <div v-if="rsvError" style="font-size:var(--text-xs); color:var(--danger); margin-top:var(--space-2)">{{ rsvError }}</div>
     </div>
 
-    <div v-if="loading" class="muted">{{ t('common.loading') }}</div>
+    <div v-if="loading" style="display: flex; flex-direction: column; gap: var(--space-3)">
+      <div v-for="i in 4" :key="i" style="display: flex; gap: var(--space-4); align-items: center">
+        <div class="skeleton" style="flex: 1; height: 14px"></div>
+        <div class="skeleton" style="flex: 2; height: 14px"></div>
+        <div class="skeleton" style="flex: 1; height: 14px"></div>
+      </div>
+    </div>
 
     <div v-else-if="roles.length === 0 || sites.length === 0" class="empty-state">
       <h2>{{ t('acl.empty_title') }}</h2>
@@ -741,7 +747,7 @@ export default defineComponent({
           <div class="muted" style="margin-top: var(--space-4); font-family: var(--font-sans); text-transform: none; letter-spacing: 0; font-size: var(--text-sm)">
             <span class="mono">∅</span> {{ t('acl.legend_none') }} &nbsp;·&nbsp;
             <span class="mono">ⓐ</span> {{ t('acl.legend_all') }} &nbsp;·&nbsp;
-            <span class="mono">N</span> N {{ t('acl.legend_selected') }} &nbsp;·&nbsp;
+            <span class="mono">2</span> {{ t('acl.legend_selected') }} &nbsp;·&nbsp;
             {{ t('acl.legend_amber') }}
           </div>
 
@@ -770,7 +776,7 @@ export default defineComponent({
                   <td>{{ (roles.find(r => r.id === g.roleId) || {}).name || g.roleId }}</td>
                   <td>{{ typeLabel(g.resourceType) }}</td>
                   <td>
-                    <button class="btn btn-ghost btn-sm" @click="removeTypeGrant(g)" :title="t('acl.type_grant_remove')">✕</button>
+                    <button class="btn btn-ghost btn-sm" @click="removeTypeGrant(g)" :title="t('acl.type_grant_remove')" :aria-label="t('acl.type_grant_remove')">✕</button>
                   </td>
                 </tr>
               </tbody>
@@ -814,7 +820,7 @@ export default defineComponent({
                 <tr v-for="g in networkGrantsForActiveSite" :key="g.id">
                   <td>{{ (roles.find(r => r.id === g.roleId) || {}).name || g.roleId }}</td>
                   <td>
-                    <button class="btn btn-ghost btn-sm" @click="removeNetworkGrant(g)" :title="t('acl.network_grant_remove')">✕</button>
+                    <button class="btn btn-ghost btn-sm" @click="removeNetworkGrant(g)" :title="t('acl.network_grant_remove')" :aria-label="t('acl.network_grant_remove')">✕</button>
                   </td>
                 </tr>
               </tbody>
@@ -864,7 +870,7 @@ export default defineComponent({
                 {{ userGrantExpiryLabel(g) }}
               </td>
               <td>
-                <button class="btn btn-ghost btn-sm" :disabled="userGrantSaving" @click="removeUserGrant(g)" :title="t('acl.type_grant_remove')">✕</button>
+                <button class="btn btn-ghost btn-sm" :disabled="userGrantSaving" @click="removeUserGrant(g)" :title="t('acl.type_grant_remove')" :aria-label="t('acl.type_grant_remove')">✕</button>
               </td>
             </tr>
           </tbody>
@@ -923,7 +929,7 @@ export default defineComponent({
               <td>{{ g.resourceName }} <span class="muted">— {{ g.resourceSiteName }}</span></td>
               <td class="mono">{{ g.allPorts ? t('acl.picker_all') : g.portLabels.join(', ') }}</td>
               <td>
-                <button class="btn btn-ghost btn-sm" :disabled="siteGrantSaving" @click="removeSiteGrant(g)" :title="t('acl.type_grant_remove')">✕</button>
+                <button class="btn btn-ghost btn-sm" :disabled="siteGrantSaving" @click="removeSiteGrant(g)" :title="t('acl.type_grant_remove')" :aria-label="t('acl.type_grant_remove')">✕</button>
               </td>
             </tr>
           </tbody>
@@ -948,30 +954,30 @@ export default defineComponent({
     </div>
 
     <div v-if="userGrantPicker" class="modal-backdrop" @click.self="userGrantPicker = null">
-      <div class="modal">
+      <div class="modal" role="dialog" aria-modal="true">
         <div class="modal-header">
           <h2>{{ t('acl.picker_title') }}</h2>
-          <button class="btn btn-ghost btn-sm" @click="userGrantPicker = null">✕</button>
+          <button class="btn btn-ghost btn-sm" aria-label="Schließen" @click="userGrantPicker = null">✕</button>
         </div>
         <PortPicker :ports="userGrantPicker.resource.ports" :current="null" @apply="userGrantPickerApply" @cancel="userGrantPicker = null" />
       </div>
     </div>
 
     <div v-if="siteGrantPicker" class="modal-backdrop" @click.self="siteGrantPicker = null">
-      <div class="modal">
+      <div class="modal" role="dialog" aria-modal="true">
         <div class="modal-header">
           <h2>{{ t('acl.picker_title') }}</h2>
-          <button class="btn btn-ghost btn-sm" @click="siteGrantPicker = null">✕</button>
+          <button class="btn btn-ghost btn-sm" aria-label="Schließen" @click="siteGrantPicker = null">✕</button>
         </div>
         <PortPicker :ports="siteGrantPicker.resource.ports" :current="null" @apply="siteGrantPickerApply" @cancel="siteGrantPicker = null" />
       </div>
     </div>
 
     <div v-if="picker" class="modal-backdrop" @click.self="picker = null">
-      <div class="modal">
+      <div class="modal" role="dialog" aria-modal="true">
         <div class="modal-header">
           <h2>{{ t('acl.picker_title') }}</h2>
-          <button class="btn btn-ghost btn-sm" @click="picker = null">✕</button>
+          <button class="btn btn-ghost btn-sm" aria-label="Schließen" @click="picker = null">✕</button>
         </div>
         <PortPicker :ports="picker.ports" :current="picker.current" @apply="pickerApply" @cancel="picker = null" />
       </div>

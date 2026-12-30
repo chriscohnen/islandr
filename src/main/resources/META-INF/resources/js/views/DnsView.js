@@ -77,6 +77,8 @@ export default defineComponent({
         this.lookingUp = false;
       }
     },
+    /** A name the test field can look up: "*.nas.zone" becomes "app.nas.zone". */
+    exampleName(fqdn) { return fqdn.replace(/^\*\./, "app."); },
     statusBadge() {
       if (!this.status) return "badge-neutral";
       if (!this.status.enabled) return "badge-neutral";
@@ -156,7 +158,7 @@ export default defineComponent({
           <button v-for="entry in status.resolvableNames" :key="entry.fqdn" type="button"
                   class="mono" style="display: flex; align-items: center; gap: var(--space-2); text-align: left; background: none; border: none; padding: 2px 0; cursor: pointer; color: var(--fg1); font-size: var(--text-sm)"
                   :title="t('dns.resolvable_names_use_hint')"
-                  @click="lookupName = entry.fqdn.replace(/^\*\./, 'app.')">
+                  @click="lookupName = exampleName(entry.fqdn)">
             <Icon :name="{ HUB: 'server', PEER: 'peers', RESOURCE: 'resources' }[entry.kind]"
                   :size="13" style="flex: none; opacity: 0.7"
                   :title="{ HUB: t('dns.resolvable_kind_hub'), PEER: t('dns.resolvable_kind_peer'), RESOURCE: t('dns.resolvable_kind_resource') }[entry.kind]" />

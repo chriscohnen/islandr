@@ -23,6 +23,7 @@
 /etc/default/islandr                ← config (env file for systemd)
 /var/lib/islandr/data/islandr.db    ← SQLite database
 /etc/sudoers.d/islandr              ← scoped sudo for nft and wg (ADR-0011)
+/usr/local/libexec/islandr-wg       ← root-owned helper for peer changes (since 1.8.0, ADR-0011)
 /etc/systemd/system/islandr.service ← systemd unit
 ```
 

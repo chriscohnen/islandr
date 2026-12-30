@@ -32,6 +32,9 @@ const state = reactive({
   resolve: null,
 });
 
+// Where the keyboard was when the question came up; it goes back there.
+let returnTo = null;
+
 /**
  * Asks the question and resolves to what the user chose.
  *
@@ -52,6 +55,7 @@ export function confirmDialog(message, opts = {}) {
   state.confirmLabel = opts.confirmLabel || t("confirm.ok");
   state.danger = opts.danger !== false;
   state.open = true;
+  returnTo = document.activeElement;
   return new Promise((resolve) => {
     state.resolve = resolve;
   });
@@ -61,6 +65,8 @@ function settle(answer) {
   const resolve = state.resolve;
   state.open = false;
   state.resolve = null;
+  returnTo?.focus?.({ preventScroll: true });
+  returnTo = null;
   if (resolve) resolve(answer);
 }
 

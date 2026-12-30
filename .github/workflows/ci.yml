@@ -107,9 +107,9 @@ jobs:
           echo "::error::could not fetch the Gradle distribution after 3 attempts"
           exit 1
 
-      - name: Build native binary + run native integration tests (SQLite-only, container build)
+      - name: Build native binary + run native integration tests (container build)
         run: |
-          ./gradlew testNative -Psqlite \
+          ./gradlew testNative \
             -Dquarkus.native.container-build=true \
             -Dquarkus.native.builder-image=quay.io/quarkus/ubi-quarkus-mandrel-builder-image:25.0.5.0-Final-java25-2026-11-01 \
             -Dquarkus.native.additional-build-args=-march=compatibility \
@@ -224,9 +224,9 @@ jobs:
           echo "::error::could not fetch the Gradle distribution after 3 attempts"
           exit 1
 
-      - name: Build native binary (SQLite-only, container build)
+      - name: Build native binary (container build)
         run: |
-          ./gradlew buildNative -Psqlite \
+          ./gradlew buildNative \
             -Dquarkus.native.container-build=true \
             -Dquarkus.native.builder-image=quay.io/quarkus/ubi-quarkus-mandrel-builder-image:25.0.5.0-Final-java25-2026-11-01 \
             -Dquarkus.native.additional-build-args=-march=compatibility \
@@ -404,6 +404,7 @@ jobs:
             dist/proxy/install-proxy.sh
             scripts/update.sh
             scripts/backup.sh
+            docs/install/islandr-wg
             LICENSE
             NOTICE
             src/main/resources/META-INF/resources/licenses/THIRD-PARTY-NOTICES.txt
@@ -657,6 +658,7 @@ jobs:
             QUARKUS_DATASOURCE_JDBC_URL="jdbc:sqlite:/tmp/islandr-e2e.db" \
             ISLANDR_WG_MODE=socket \
             ISLANDR_NFT_MODE=socket \
+            ISLANDR_FIREWALL_DRIFT_CHECK_INTERVAL=2s \
             "$JAVA_BIN" -jar /var/lib/islandr/quarkus-app/quarkus-run.jar \
             > /tmp/islandr-e2e.log 2>&1 &
           APP_PID=$!
@@ -684,6 +686,15 @@ jobs:
           [ "$login" = "200" ] || { echo "::error::admin login failed (HTTP $login)"; cat /tmp/islandr-e2e.log; exit 1; }
 
           CJ="-b /tmp/cj.txt -c /tmp/cj.txt"
+
+          # A change is saved first and reaches the firewall right after (ADR-0037).
+          settled() {
+            for _ in $(seq 1 60); do
+              [ "$(curl -s $CJ "$BASE/api/v1/firewall" | jq -r .applying)" = "false" ] && return 0
+              sleep 0.5
+            done
+            echo "::error::the firewall was still applying after 30 s"; cat /tmp/islandr-e2e.log; exit 1
+          }
 
           SITE_ID=$(curl -s $CJ -X POST "$BASE/api/v1/sites" \
             -H 'content-type: application/json' \
@@ -723,6 +734,7 @@ jobs:
           curl -s $CJ -X PUT "$BASE/api/v1/roles/$ROLE_ID/users" \
             -H 'content-type: application/json' \
             -d "{\"userIds\":[\"$USER_ID\"]}" > /dev/null
+          settled
 
           echo "→ Asserting real WireGuard peer config (App → islandr-proxy → wg)"
           sudo wg show wg0 | grep -F "$PEER_PUBKEY" \
@@ -828,6 +840,7 @@ jobs:
           sudo ip -n client link set wgc up
           sudo ip -n client route add 203.0.113.0/28 dev wgc
 
+          settled
           if sudo ip netns exec client curl -s -m 5 -o /dev/null http://203.0.113.2:8099/; then
             echo "::error::the partner answered a peer without a grant"; sudo nft list table inet islandr; exit 1
           fi
@@ -837,6 +850,7 @@ jobs:
             -d "{\"grants\":[{\"roleId\":\"$ROLE_ID\",\"resourceId\":\"$RESOURCE_ID\",\"allPorts\":true,\"portIds\":[]},{\"roleId\":\"$EG_ROLE\",\"resourceId\":\"$EXT_RES\",\"allPorts\":true,\"portIds\":[]}]}" > /dev/null
           curl -s $CJ -X PUT "$BASE/api/v1/roles/$EG_ROLE/users" \
             -H 'content-type: application/json' -d "{\"userIds\":[\"$EG_USER\"]}" > /dev/null
+          settled
 
           sudo ip netns exec client curl -sf -m 10 -o /dev/null http://203.0.113.2:8099/ \
             || { echo "::error::a peer with a grant did not reach the partner through the hub"; sudo nft list table inet islandr; sudo wg show; cat /tmp/islandr-e2e.log; exit 1; }
@@ -847,6 +861,141 @@ jobs:
           fi
 
           echo "✓ install-proxy.sh + real App→islandr-proxy→wg/nft enforcement verified end-to-end"
+
+          # mss-e2e-real-packets: verify nftables actually clamps the MSS on
+          # packets crossing wg0, not just the rule text (MssClampTest).
+          # Reuses the client+partner netns from the egress test above.
+          echo "→ Asserting MSS clamping on real packets through wg0"
+
+          # Raise the client's WG MTU so its SYN advertises MSS 1460 (> 1380).
+          # Default WG MTU 1420 gives MSS 1380 which is NOT > 1380 and passes.
+          sudo ip -n client link set wgc mtu 1500
+
+          # Capture the first TCP SYN arriving at the partner (outbound direction).
+          sudo ip netns exec partner timeout 15 tcpdump -c 1 -i vpart1 \
+            'tcp[tcpflags] & tcp-syn != 0 and tcp dst port 8099' -nn -v \
+            > /tmp/mss-out.txt 2>&1 &
+          MSS_OUT_PID=$!
+          sleep 2
+          sudo ip netns exec client curl -sf -m 10 -o /dev/null http://203.0.113.2:8099/ \
+            || { echo "::error::MSS test (outbound): client could not reach partner"; exit 1; }
+          wait $MSS_OUT_PID || true
+          OUT_MSS=$(grep -oP 'mss \K[0-9]+' /tmp/mss-out.txt | head -1)
+          echo "  outbound: partner saw MSS ${OUT_MSS:-(none)} (expected ≤ 1380)"
+          if [ -z "$OUT_MSS" ]; then
+            echo "::error::MSS test (outbound): could not read MSS from tcpdump"; cat /tmp/mss-out.txt; exit 1
+          fi
+          if [ "$OUT_MSS" -gt 1380 ]; then
+            echo "::error::MSS not clamped (outbound): partner saw $OUT_MSS, expected ≤ 1380"
+            sudo nft list table inet islandr | grep -A1 mss-clamp; exit 1
+          fi
+
+          # Return direction: capture the SYN-ACK the client receives through wg0.
+          # The hub's oifname "wg0" clamp rewrites it before WireGuard encrypts.
+          sudo ip netns exec client timeout 15 tcpdump -c 1 -i wgc \
+            'tcp[tcpflags] & tcp-syn != 0 and tcp src port 8099' -nn -v \
+            > /tmp/mss-in.txt 2>&1 &
+          MSS_IN_PID=$!
+          sleep 2
+          sudo ip netns exec client curl -sf -m 10 -o /dev/null http://203.0.113.2:8099/ \
+            || { echo "::error::MSS test (return): client could not reach partner"; exit 1; }
+          wait $MSS_IN_PID || true
+          IN_MSS=$(grep -oP 'mss \K[0-9]+' /tmp/mss-in.txt | head -1)
+          echo "  return: client saw MSS ${IN_MSS:-(none)} in SYN-ACK (expected ≤ 1380)"
+          if [ -z "$IN_MSS" ]; then
+            echo "::error::MSS test (return): could not read MSS from tcpdump"; cat /tmp/mss-in.txt; exit 1
+          fi
+          if [ "$IN_MSS" -gt 1380 ]; then
+            echo "::error::MSS not clamped (return): client saw $IN_MSS, expected ≤ 1380"
+            sudo nft list table inet islandr | grep -A1 mss-clamp; exit 1
+          fi
+
+          echo "✓ MSS clamping verified: outbound $OUT_MSS, return $IN_MSS (both ≤ 1380)"
+
+          # ADR-0036: withdrawing a grant ends a connection that is already open.
+          # held.py opens a connection, waits, then finishes its HTTP request on
+          # that same connection. A curl after the change would prove nothing —
+          # new connections were always refused.
+          echo "→ Asserting that a withdrawn grant ends an open connection, and only that"
+          cat > /tmp/held.py <<'PY'
+          import os, socket, sys, time
+          s = socket.create_connection(("203.0.113.2", 8099), timeout=10)
+          s.sendall(b"GET / HTTP/1.0\r\n")
+          open(sys.argv[1] + ".open", "w").close()
+          while not os.path.exists(sys.argv[1] + ".go"):
+              time.sleep(0.2)
+          s.settimeout(5)
+          try:
+              s.sendall(b"\r\n")
+              print("answered" if s.recv(1) else "closed")
+          except OSError:
+              print("cut")
+          PY
+          hold() {
+            sudo ip netns exec client python3 /tmp/held.py "$1" > "$1.out" &
+            for _ in $(seq 1 25); do [ -e "$1.open" ] && return 0; sleep 0.2; done
+            echo "::error::could not open a connection to the partner"; exit 1
+          }
+          finish() {
+            touch "$1.go"
+            for _ in $(seq 1 50); do [ -s "$1.out" ] && break; sleep 0.2; done
+            cat "$1.out"
+          }
+          # The matrix takes changed cells only; an empty one withdraws the grant. Leaving
+          # a cell out changes nothing, and both halves below would test nothing.
+          withdraw() {
+            local changed
+            changed=$(curl -sf $CJ -X PUT "$BASE/api/v1/acl/matrix" -H 'content-type: application/json' \
+              -d "{\"grants\":[{\"roleId\":\"$1\",\"resourceId\":\"$2\",\"allPorts\":false,\"portIds\":[]}]}" | jq -r .changed)
+            [ "$changed" = "1" ] || { echo "::error::withdrawing a grant changed '$changed' cells, want 1"; exit 1; }
+            settled
+            if sudo nft list table inet islandr | grep "ip daddr $3 " | grep -q accept; then
+              echo "::error::the ruleset still lets somebody reach $3"; sudo nft list table inet islandr; exit 1
+            fi
+          }
+
+          # Somebody else's grant goes away: this connection must not notice.
+          hold /tmp/held-kept
+          withdraw "$ROLE_ID" "$RESOURCE_ID" 10.20.0.50
+          GOT=$(finish /tmp/held-kept)
+          [ "$GOT" = "answered" ] \
+            || { echo "::error::a connection that is still granted did not survive a ruleset change (got: $GOT)"; sudo nft list table inet islandr; exit 1; }
+
+          # Its own grant goes away: the open connection must stop.
+          hold /tmp/held-cut
+          withdraw "$EG_ROLE" "$EXT_RES" 203.0.113.2
+          GOT=$(finish /tmp/held-cut)
+          [ "$GOT" = "cut" ] \
+            || { echo "::error::an open connection outlived its grant (got: $GOT)"; sudo nft list table inet islandr; exit 1; }
+
+          echo "✓ Withdrawn grant ended the open connection; the granted one carried on"
+
+          # BR-042: a change behind Islandr's back is reported and left alone. The check ran
+          # every 2 s through everything above, so a false alarm would show up here too.
+          echo "→ Asserting that a rule added by hand is reported, not corrected"
+          drift() { curl -s $CJ "$BASE/api/v1/firewall" | jq -r ".drift.$1"; }
+          until_drift() {
+            for _ in $(seq 1 30); do [ "$(drift state)" = "$1" ] && return 0; sleep 1; done
+            echo "::error::firewall drift state is '$(drift state)', want '$1'"; sudo nft -a list table inet islandr; cat /tmp/islandr-e2e.log; exit 1
+          }
+          drift_reports() { curl -s $CJ "$BASE/api/v1/audit?action=firewall.drift" | jq length; }
+          sleep 5
+          until_drift unchanged
+          [ "$(drift_reports)" = "0" ] \
+            || { echo "::error::Islandr took its own changes for somebody else's"; curl -s $CJ "$BASE/api/v1/audit?action=firewall.drift"; exit 1; }
+
+          sudo nft add rule inet islandr forward ip saddr 10.99.0.99 accept
+          until_drift changed
+          [ "$(drift rulesAdded)" = "1" ] || { echo "::error::one rule was added, Islandr counted $(drift rulesAdded)"; exit 1; }
+          sleep 5
+          [ "$(drift_reports)" = "1" ] || { echo "::error::reported $(drift_reports) times, want once"; exit 1; }
+          sudo nft list table inet islandr | grep -q 10.99.0.99 || { echo "::error::Islandr removed the rule on its own"; exit 1; }
+
+          curl -sf $CJ -X POST "$BASE/api/v1/firewall/resync" > /dev/null
+          until_drift unchanged
+          if sudo nft list table inet islandr | grep -q 10.99.0.99; then echo "::error::the rule survived a resync"; exit 1; fi
+
+          echo "✓ Rule added by hand was reported once, left alone, and gone after a resync"
 
   # ── Stage 6: E2E upgrade path (tags only, after release exists) ───────────
   #
@@ -877,7 +1026,7 @@ jobs:
       - name: Install prerequisites
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y wireguard-tools nftables sqlite3 jq
+          sudo apt-get install -y wireguard-tools nftables sqlite3 jq tcpdump
 
       # setup-hub.sh refuses without a configured interface — islandr manages
       # peers, not the interface itself (ADR-0030).
@@ -1080,11 +1229,64 @@ jobs:
             || { echo "::error::the interface carries no preshared key for that peer"; sudo wg show wg0 preshared-keys; exit 1; }
           echo "✓ preshared key applied on the native path"
 
+      # The other way in (ADR-0011, amendment for 1.8.0): sudo grants a helper
+      # that checks its arguments, and the preshared key reaches it on standard
+      # input. The commands are those of docs/install.md, "Narrowing the wg
+      # grant", with the helper taken from this checkout. A no-op once the
+      # previous release is 1.8.0 or later and setup-hub.sh installed it.
+      - name: Narrow the wg grant, and assert peers still work and wg set is closed
+        if: steps.prev.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          sudo install -d -m 0755 /usr/local/libexec
+          sudo install -m 0755 -o root -g root docs/install/islandr-wg /usr/local/libexec/islandr-wg
+          sudo sed -i -E 's#NOPASSWD: *[^ ]*/wg set #NOPASSWD: /usr/local/libexec/islandr-wg set #' /etc/sudoers.d/islandr
+          sudo visudo -c -f /etc/sudoers.d/islandr
+          sudo systemctl restart islandr
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/version/check" || true)
+            [ "$code" != "000" ] && break
+            sleep 2
+          done
+          ADMIN=$(sudo sed -n 's/^ISLANDR_ADMIN_USER=//p' /etc/default/islandr)
+          PW=$(sudo sed -n 's/^ISLANDR_ADMIN_PASSWORD=//p' /etc/default/islandr)
+          curl -sf -c /tmp/cj.txt -o /dev/null -X POST "$BASE/api/v1/auth/login" \
+            -H 'Content-Type: application/json' \
+            --data "$(jq -nc --arg u "$ADMIN" --arg p "$PW" '{username:$u,password:$p}')"
+          OWNER=$(curl -sf -b /tmp/cj.txt -X POST "$BASE/api/v1/users" \
+            -H 'content-type: application/json' \
+            -d '{"name":"e2e-helper-owner","email":"e2e-helper@example.com"}' | jq -r .id)
+          IP=$(curl -sf -b /tmp/cj.txt "$BASE/api/v1/peers/next-ip" | jq -r .assignedIp)
+          PEER=$(curl -s -b /tmp/cj.txt -X POST "$BASE/api/v1/users/$OWNER/peers" \
+            -H 'content-type: application/json' \
+            -d "{\"name\":\"e2e-helper-peer\",\"assignedIp\":\"$IP\",\"assignedIpv6\":\"\",\"publicKey\":\"\",\"privateKey\":\"\",\"type\":\"client\",\"generatePresharedKey\":true}")
+          KEY=$(echo "$PEER" | jq -r .peer.publicKey)
+          [ -n "$KEY" ] && [ "$KEY" != "null" ] \
+            || { echo "::error::a peer with a preshared key was refused through the helper"; echo "$PEER"; sudo journalctl -u islandr -n 60 --no-pager; exit 1; }
+          GOT=$(sudo wg show wg0 preshared-keys | awk -v k="$KEY" '$1 == k { print $2 }')
+          [ -n "$GOT" ] && [ "$GOT" != "(none)" ] \
+            || { echo "::error::the helper did not set the preshared key"; sudo wg show wg0 preshared-keys; exit 1; }
+          sudo journalctl -u islandr -b --no-pager | grep "peer changes through /usr/local/libexec/islandr-wg" >/dev/null \
+            || { echo "::error::Islandr did not use the helper"; exit 1; }
+          echo "→ the way around it is closed"
+          if sudo -u islandr sudo -n "$(command -v wg)" set wg0 peer "$KEY" remove 2>/dev/null; then
+            echo "::error::islandr can still run wg set directly"; exit 1
+          fi
+          if sudo -u islandr sudo -n /usr/local/libexec/islandr-wg set wg0 peer "$KEY" \
+               preshared-key /etc/shadow allowed-ips "$IP/32" 2>/dev/null; then
+            echo "::error::the helper accepted a path"; exit 1
+          fi
+          sudo wg show wg0 peers | grep -F "$KEY" >/dev/null || { echo "::error::the peer is gone"; exit 1; }
+          echo "✓ peers work through the helper, wg set is closed"
+
       - name: Roll back, and assert both the binary and the database came back
         if: steps.prev.outputs.skip == 'false'
         run: |
           set -euo pipefail
-          sudo bash scripts/update.sh --rollback
+          sudo bash scripts/update.sh --rollback | tee /tmp/rollback.out
+          # sudo now allows the helper only; a restored 1.7.x would need wg set.
+          grep -q "a version older than 1.8.0 cannot change peers" /tmp/rollback.out \
+            || { echo "::error::update.sh does not mention the narrowed wg grant after a rollback"; exit 1; }
           systemctl is-active --quiet islandr || { sudo journalctl -u islandr -n 60 --no-pager; exit 1; }
           USER=$(sudo sed -n 's/^ISLANDR_ADMIN_USER=//p' /etc/default/islandr)
           PW=$(sudo sed -n 's/^ISLANDR_ADMIN_PASSWORD=//p' /etc/default/islandr)

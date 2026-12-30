@@ -604,6 +604,19 @@ body {
   text-decoration: underline;
 }
 
+.callout-list {
+  list-style: none;
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.callout-list a {
+  margin-left: var(--space-2);
+  white-space: nowrap;
+}
+
 /* --- modal --------------------------------------------------------------- */
 .modal-backdrop {
   position: fixed;
@@ -690,6 +703,10 @@ body {
 .modal > form {
   display: contents;
 }
+
+/* --- advanced toggle (portal add-device dialog) ------------------------ */
+.advanced-toggle > summary { list-style: none; }
+.advanced-toggle > summary::-webkit-details-marker { display: none; }
 
 /* --- key-import mode (radio group inside peer-create modal) ------------- */
 .key-mode {
@@ -1402,7 +1419,8 @@ body {
 }
 .identity-hero-meta {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  /* wide enough for a UUID in mono on one line */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
   gap: var(--space-3) var(--space-5);
   margin: var(--space-5) 0 0;
   padding: var(--space-4) 0 0;
@@ -1434,6 +1452,17 @@ body {
   gap: var(--space-1);
 }
 
+/* Machine values on this page (thumbprints, IDs, dates) are mono, the words around them are not. */
+.identity-hero .mono { font-family: var(--font-mono); }
+.cert-facts {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-xs);
+}
+.cert-facts dt { display: inline; color: var(--fg3); }
+.cert-facts dd { display: inline; margin: 0; color: var(--fg1); word-break: break-all; }
+
 /* Empty-hero (Provider-Wahl beim Erstaufruf) */
 .identity-hero--empty {
   text-align: center;
@@ -1442,7 +1471,7 @@ body {
 .identity-hero--empty h2 {
   margin: var(--space-2) 0 var(--space-2);
 }
-.identity-hero--empty .muted {
+.identity-hero--empty .field-hint {
   max-width: 56ch;
   margin: 0 auto var(--space-5);
 }
@@ -1505,6 +1534,7 @@ body {
 }
 .identity-strip-actions {
   display: flex;
+  align-items: center;
   gap: var(--space-2);
 }
 .identity-strip--local {
@@ -2130,6 +2160,11 @@ td.heatmap-cell.heatmap-down { background: var(--danger-bg); border: 1px solid v
   border-color: var(--border-strong);
   background: var(--surface-2);
   color: var(--fg1);
+}
+
+.peer-device-type-option:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .peer-device-type-option.active {

@@ -99,3 +99,113 @@ test("another role, user or site does not bring it in; other edge kinds are neve
   assert.equal(networkGrantShown(ng, { ...none, selectedUserId: "u2", selectedSiteId: "siteB" }), false);
   assert.equal(networkGrantShown({ kind: "role", subjectId: "u1" }, none), true);
 });
+
+import { blastRadius, otherGrantsCovering } from "../src/main/resources/META-INF/resources/js/AtlasEdges.js";
+
+const graph = (edges) => ({
+  resources: [
+    { id: "r1", siteId: "siteA" }, { id: "r2", siteId: "siteA" },
+    { id: "r3", siteId: "siteB" }, { id: "r4", siteId: null },
+  ],
+  edges,
+});
+const portEdge = (kind, ports, extra = {}) => ({
+  subjectType: "user", subjectId: "u1", resourceId: "r1", siteId: null, kind,
+  allPorts: ports === "all", portDetails: ports === "all" ? [] : ports.map((id) => ({ id })), ...extra,
+});
+const wholeSite = (siteId, subjectId = "u1") =>
+  ({ subjectType: "user", subjectId, resourceId: null, siteId, kind: "network-grant", allPorts: true, portDetails: [] });
+
+test("blast radius: a network grant reaches every resource of its site", () => {
+  assert.deepEqual(blastRadius(graph([wholeSite("siteA")]), "u1"),
+    { resources: 2, sites: 1, grants: 1, hasNetworkGrant: true });
+});
+
+test("blast radius: a resource reached twice counts once", () => {
+  const g = graph([portEdge("role", "all"), portEdge("user-direct", ["p1"]), wholeSite("siteA")]);
+  assert.deepEqual(blastRadius(g, "u1"), { resources: 2, sites: 1, grants: 3, hasNetworkGrant: true });
+});
+
+test("blast radius: other users and site grants are left out, a resource without a site adds none", () => {
+  const g = graph([
+    portEdge("role", "all", { resourceId: "r4" }), wholeSite("siteB", "u2"),
+    portEdge("site-direct", "all", { subjectType: "site", subjectId: "u1", resourceId: "r3" }),
+  ]);
+  assert.deepEqual(blastRadius(g, "u1"), { resources: 1, sites: 0, grants: 1, hasNetworkGrant: false });
+});
+
+test("a second grant on other ports is named, but does not make this one redundant", () => {
+  const ssh = portEdge("role", ["ssh"]);
+  assert.deepEqual(otherGrantsCovering(graph([ssh, portEdge("user-direct", ["https"])]), ssh),
+    { kinds: ["user-direct"], redundant: false });
+});
+
+test("a grant is redundant once the others together cover its ports", () => {
+  const both = portEdge("role", ["ssh", "https"]);
+  const g = graph([both, portEdge("user-direct", ["https"]), portEdge("type-grant", ["ssh"])]);
+  assert.deepEqual(otherGrantsCovering(g, both), { kinds: ["user-direct", "type-grant"], redundant: true });
+});
+
+test("a grant on all ports is only redundant next to another grant on all ports", () => {
+  const all = portEdge("role", "all");
+  assert.equal(otherGrantsCovering(graph([all, portEdge("user-direct", ["ssh"])]), all).redundant, false);
+  assert.equal(otherGrantsCovering(graph([all, portEdge("type-grant", "all")]), all).redundant, true);
+});
+
+test("a network grant on the resource's site covers a grant on that resource", () => {
+  const ssh = portEdge("role", ["ssh"]);
+  assert.deepEqual(otherGrantsCovering(graph([ssh, wholeSite("siteA")]), ssh), { kinds: ["network-grant"], redundant: true });
+  assert.equal(otherGrantsCovering(graph([ssh, wholeSite("siteB"), wholeSite("siteA", "u2")]), ssh), null);
+});
+
+test("a network grant is compared with other network grants on the same site only", () => {
+  const net = wholeSite("siteA");
+  assert.equal(otherGrantsCovering(graph([net, portEdge("role", "all"), wholeSite("siteB")]), net), null);
+  assert.deepEqual(otherGrantsCovering(graph([net, wholeSite("siteA")]), net), { kinds: ["network-grant"], redundant: true });
+});
+
+import { accessGaps } from "../src/main/resources/META-INF/resources/js/AtlasEdges.js";
+
+const people = (...ids) => ids.map((id) => ({ id, name: id }));
+const gapGraph = (users, edges) => ({
+  ...graph(edges), users: people(...users),
+  sites: [{ id: "siteA", name: "Madrid" }, { id: "siteB", name: "Berlin" }],
+});
+const roleOnSite = (siteId, subjectId, roleId) => ({ ...wholeSite(siteId, subjectId), roleId, roleName: roleId });
+const ids = (list) => list.map((x) => x.id);
+
+test("gaps: a resource is unreached only while no grant leads to it, whoever holds the grant", () => {
+  const g = gapGraph(["u1"], [
+    portEdge("role", ["ssh"]), // u1 → r1
+    portEdge("site-direct", "all", { subjectType: "site", subjectId: "siteB", resourceId: "r4" }),
+  ]);
+  assert.deepEqual(ids(accessGaps(g).resources), ["r2", "r3"]);
+});
+
+test("gaps: a whole-network grant reaches every resource of its network", () => {
+  assert.deepEqual(ids(accessGaps(gapGraph(["u1"], [wholeSite("siteA")])).resources), ["r3", "r4"]);
+});
+
+test("gaps: a user has none once any grant names them; a network's own grant is not a user's", () => {
+  const g = gapGraph(["u1", "u2", "u3", "siteB"], [
+    portEdge("role", ["ssh"]), wholeSite("siteA", "u2"),
+    portEdge("site-direct", "all", { subjectType: "site", subjectId: "siteB" }),
+  ]);
+  assert.deepEqual(ids(accessGaps(g).users), ["u3", "siteB"]);
+});
+
+test("gaps: whole-network grants are one entry per role and network, widest first", () => {
+  const g = gapGraph(["u1", "u2"], [
+    roleOnSite("siteA", "u1", "ops"), roleOnSite("siteB", "u1", "all"), roleOnSite("siteB", "u2", "all"),
+  ]);
+  assert.deepEqual(accessGaps(g).networks, [
+    { siteId: "siteB", siteName: "Berlin", roleId: "all", roleName: "all", users: 2 },
+    { siteId: "siteA", siteName: "Madrid", roleId: "ops", roleName: "ops", users: 1 },
+  ]);
+});
+
+test("gaps: the total counts every entry, and is zero when there is nothing to look at", () => {
+  assert.equal(accessGaps(gapGraph(["u1", "u2"], [roleOnSite("siteA", "u1", "ops")])).total, 4); // r3, r4, u2, ops
+  const all = ["r1", "r2", "r3", "r4"].map((resourceId) => portEdge("role", ["ssh"], { resourceId }));
+  assert.equal(accessGaps(gapGraph(["u1"], all)).total, 0);
+});

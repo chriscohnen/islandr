@@ -2,6 +2,7 @@ package de.chriscohnen.islandr.acl;
 
 import de.chriscohnen.islandr.auth.AdminSessionExtension;
 import de.chriscohnen.islandr.firewall.RuleBuilder;
+import de.chriscohnen.islandr.firewall.RulesetTexts;
 import de.chriscohnen.islandr.peer.Peer;
 import de.chriscohnen.islandr.settings.SettingsService;
 import de.chriscohnen.islandr.user.User;
@@ -145,7 +146,8 @@ class SiteMultiCidrTest {
             RoleNetworkGrant.createNew(r.id, s.id).persist();
             return r;
         });
-        String text = QuarkusTransaction.requiringNew().call(() -> rules.build().rulesetText());
+        String text = RulesetTexts.withoutMarks(
+                QuarkusTransaction.requiringNew().call(() -> rules.build().rulesetText()));
         assertThat(text).contains("ip daddr " + A + " masquerade").contains("ip daddr " + B + " masquerade");
         assertThat(text).contains("ip saddr 10.8.0.241 ip daddr " + A + " accept")
                 .contains("ip saddr 10.8.0.241 ip daddr " + B + " accept");

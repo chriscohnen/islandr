@@ -279,7 +279,8 @@ public class SettingsResource {
     public SettingsDto.Response enableAcme(@Context ContainerRequestContext ctx,
                                            @Valid SettingsDto.AcmeRequest body) {
         AuthContext actor = Auth.requireAdmin(ctx);
-        settings.enableAcme(body.domain(), body.challengeType(), body.dnsProvider(), body.dnsApiToken(), actor.principal());
+        settings.enableAcme(body.domain(), body.challengeType(), body.dnsProvider(), body.dnsApiToken(),
+                body.dnsChallengeName(), actor.principal());
         try {
             acmeSvc.issueCertificate();
         } catch (AcmeException e) {

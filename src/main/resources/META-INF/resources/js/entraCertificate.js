@@ -1,6 +1,8 @@
 import { defineComponent } from "vue";
 import { t, formatDate } from "/js/i18n.js";
 import { confirmDialog } from "/js/confirmDialog.js";
+import { Icon } from "/js/Icons.js";
+import { certificateTitleKey, certificateHintKey, nextCertificateHintKey } from "/js/identityStatus.js";
 
 // Microsoft sign-in by certificate instead of client secret (entra-cert-auth). A panel of its own
 // because it talks to its own endpoints and is shown in two places on the Identity page: under the
@@ -25,9 +27,21 @@ async function errorTextOf(res) {
 
 export const EntraCertificatePanel = defineComponent({
   name: "EntraCertificatePanel",
+  components: { Icon },
   emits: ["changed"],
   data() {
     return { info: null, busy: false, error: null, result: null, resultNext: null };
+  },
+  computed: {
+    signInMethods() {
+      return [
+        { key: "secret", label: t("identity.cert_method_secret"), ready: this.info.secretSet, why: t("identity.cert_secret_missing") },
+        { key: "certificate", label: t("identity.cert_method_certificate"), ready: !!this.info.active, why: t("identity.cert_generate_first") },
+      ];
+    },
+    titleKey() { return certificateTitleKey(this.info); },
+    hintKey() { return certificateHintKey(this.info, this.result); },
+    nextHintKey() { return nextCertificateHintKey(this.resultNext); },
   },
   mounted() { this.load(); },
   methods: {
@@ -67,7 +81,9 @@ export const EntraCertificatePanel = defineComponent({
     generate() { this.result = null; return this.act("/generate", "POST"); },
     prepare() { this.resultNext = null; return this.act("/prepare", "POST"); },
     discard() { this.resultNext = null; return this.act("/next", "DELETE"); },
-    setMethod(method) { return this.act("/method", "PUT", { method }); },
+    setMethod(method) {
+      if (method !== this.info.authMethod) return this.act("/method", "PUT", { method });
+    },
     async switchOver() {
       if (!await confirmDialog(t("identity.cert_switch_confirm"))) return;
       this.result = null;
@@ -107,41 +123,34 @@ export const EntraCertificatePanel = defineComponent({
       <p class="field-hint" style="margin: 0 0 var(--space-3)">{{ t('identity.cert_intro') }}</p>
 
       <div v-if="info">
-        <div role="group" :aria-label="t('identity.cert_title')" style="display: flex; gap: var(--space-2); flex-wrap: wrap">
-          <button type="button" class="btn btn-sm"
-                  :class="info.authMethod === 'secret' ? 'btn-secondary' : 'btn-ghost'"
-                  :aria-pressed="info.authMethod === 'secret'"
-                  :disabled="busy || info.authMethod === 'secret' || !info.secretSet"
-                  :title="!info.secretSet ? t('identity.cert_secret_missing') : ''"
-                  @click="setMethod('secret')">{{ t('identity.cert_method_secret') }}</button>
-          <button type="button" class="btn btn-sm"
-                  :class="info.authMethod === 'certificate' ? 'btn-secondary' : 'btn-ghost'"
-                  :aria-pressed="info.authMethod === 'certificate'"
-                  :disabled="busy || info.authMethod === 'certificate' || !info.active"
-                  :title="!info.active ? t('identity.cert_generate_first') : ''"
-                  @click="setMethod('certificate')">{{ t('identity.cert_method_certificate') }}</button>
+        <!-- The chosen method stays enabled: a disabled button looks like the one that cannot be chosen. -->
+        <div role="group" :aria-label="t('identity.cert_title')" class="choice-group">
+          <button v-for="m in signInMethods" :key="m.key" type="button" class="btn btn-sm btn-ghost"
+                  :aria-pressed="info.authMethod === m.key"
+                  :disabled="info.authMethod !== m.key && (busy || !m.ready)"
+                  :title="info.authMethod !== m.key && !m.ready ? m.why : null"
+                  @click="setMethod(m.key)"><Icon v-if="info.authMethod === m.key" name="check" :size="14" />{{ m.label }}</button>
         </div>
 
         <div v-if="!info.active" style="margin-top: var(--space-3)">
-          <div class="muted">{{ t('identity.cert_none') }}</div>
+          <div class="field-hint">{{ t('identity.cert_none') }}</div>
           <button type="button" class="btn btn-secondary btn-sm" style="margin-top: var(--space-2)"
                   :disabled="busy" @click="generate">{{ t('identity.cert_generate') }}</button>
         </div>
 
         <div v-else class="card" style="margin-top: var(--space-3); padding: var(--space-3)">
-          <strong>{{ t('identity.cert_active') }}</strong>
-          <dl style="margin: var(--space-2) 0 0; display: grid; gap: var(--space-1)">
-            <div><dt class="muted" style="display: inline">{{ t('identity.cert_sha256') }}: </dt><dd class="mono" style="display: inline; word-break: break-all; font-size: var(--text-xs)">{{ info.active.sha256 }}</dd></div>
-            <div><dt class="muted" style="display: inline">{{ t('identity.cert_sha1') }}: </dt><dd class="mono" style="display: inline; word-break: break-all; font-size: var(--text-xs)">{{ info.active.sha1 }}</dd></div>
-            <div><dt class="muted" style="display: inline">{{ t('identity.cert_valid_until', { date: formatDate(info.active.notAfter) }) }}</dt>
-              <dd class="mono" style="display: inline"> ({{ t('identity.cert_days_left', { n: daysLeft(info.active) }) }})</dd></div>
+          <strong>{{ t(titleKey) }}</strong>
+          <dl class="cert-facts">
+            <div><dt>{{ t('identity.cert_sha256') }}: </dt><dd class="mono">{{ info.active.sha256 }}</dd></div>
+            <div><dt>{{ t('identity.cert_sha1') }}: </dt><dd class="mono">{{ info.active.sha1 }}</dd></div>
+            <div><dt>{{ t('identity.cert_valid_until') }}: </dt><dd><span class="mono">{{ formatDate(info.active.notAfter) }}</span> ({{ t('identity.cert_days_left', { n: daysLeft(info.active) }) }})</dd></div>
           </dl>
           <div v-if="daysLeft(info.active) <= 60" class="callout callout-warning" style="margin-top: var(--space-2)">
             <span aria-hidden="true">⚠</span>
             {{ daysLeft(info.active) < 0 ? t('identity.cert_expired') : t('identity.cert_expiring', { n: daysLeft(info.active) }) }}
           </div>
-          <p class="field-hint" style="margin: var(--space-2) 0">{{ t('identity.cert_upload_hint') }}</p>
-          <div style="display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center">
+          <p v-if="hintKey" class="field-hint" style="margin: var(--space-2) 0 0">{{ t(hintKey) }}</p>
+          <div style="display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; margin-top: var(--space-3)">
             <a class="btn btn-secondary btn-sm" href="/api/v1/identity/providers/microsoft/certificate/download" download>{{ t('identity.cert_download') }}</a>
             <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="check(false)">{{ t('identity.cert_check') }}</button>
             <button v-if="!info.next" type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="prepare">{{ t('identity.cert_prepare') }}</button>
@@ -158,11 +167,11 @@ export const EntraCertificatePanel = defineComponent({
 
         <div v-if="info.next" class="card" style="margin-top: var(--space-3); padding: var(--space-3)">
           <strong>{{ t('identity.cert_next') }}</strong>
-          <dl style="margin: var(--space-2) 0 0; display: grid; gap: var(--space-1)">
-            <div><dt class="muted" style="display: inline">{{ t('identity.cert_sha256') }}: </dt><dd class="mono" style="display: inline; word-break: break-all; font-size: var(--text-xs)">{{ info.next.sha256 }}</dd></div>
-            <div><dt class="muted" style="display: inline">{{ t('identity.cert_sha1') }}: </dt><dd class="mono" style="display: inline; word-break: break-all; font-size: var(--text-xs)">{{ info.next.sha1 }}</dd></div>
+          <dl class="cert-facts">
+            <div><dt>{{ t('identity.cert_sha256') }}: </dt><dd class="mono">{{ info.next.sha256 }}</dd></div>
+            <div><dt>{{ t('identity.cert_sha1') }}: </dt><dd class="mono">{{ info.next.sha1 }}</dd></div>
           </dl>
-          <p class="field-hint" style="margin: var(--space-2) 0">{{ t('identity.cert_next_hint') }}</p>
+          <p class="field-hint" style="margin: var(--space-2) 0">{{ t(nextHintKey) }}</p>
           <div style="display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center">
             <a class="btn btn-secondary btn-sm" href="/api/v1/identity/providers/microsoft/certificate/download?next=true" download>{{ t('identity.cert_download') }}</a>
             <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="check(true)">{{ t('identity.cert_check') }}</button>

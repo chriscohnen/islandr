@@ -8,6 +8,39 @@ Where a change has a rationale worth reading before you rely on it, the linked A
 
 ---
 
+## 1.8.0
+
+- Security: withdrawing access now ends open connections, not only new ones. After a grant is removed or expires, or a reservation ends, a running RDP or SSH session through the tunnel stops with its next packet (browser RDP has its own check since 1.7.1); connections that are still granted carry on undisturbed. Changing a resource's address or port also ends sessions to the old one ([ADR-0036](docs/adr/0036-revocation-ends-running-connections.md)).
+- Security: on a new native install, the service user's sudo rights for WireGuard cover peer changes only; a small helper checks every argument, and preshared keys no longer touch the disk. Existing hubs keep working unchanged and can [switch in a minute](docs/install.md#narrowing-the-wg-grant) ([ADR-0011](docs/adr/0011-process-privilege-model.md)).
+- Security: deleting a user now also disconnects their devices. Before, the firewall closed the way into your networks at once, but the devices themselves stayed connected to the hub until WireGuard was restarted there, and could still reach what the hub itself offers inside the tunnel. Disabling a user always disconnected the devices. If you deleted users in an earlier version, look at the dashboard: devices left behind are counted there as not managed by Islandr. Do not import them; restarting the WireGuard interface or the hub removes them.
+- Added: clicking a line in the Atlas shows why that connection exists: the user, the grant behind it (direct, through a role, a type or a whole network), the target and the ports. It also names other grants to the same target and says when one of them already covers the same ports.
+- Added: with a user selected, the Atlas shows how many resources and sites that user reaches in total, through how many grants, and whether a whole-network grant is among them.
+- Added: the Atlas has a search field that finds a user by name or email and focuses them.
+- Added: "Review" in the Atlas lists what deserves a look: resources without a grant, users without a grant, and grants that open a whole network, widest first. Clicking an entry selects it in the diagram.
+- Added: Islandr notices when its own firewall rules are changed outside Islandr: a rule added or removed by hand, or the whole table gone. The Firewall page shows it within a minute, with an audit entry and the new webhook event `firewall.drift`. It is reported once and not corrected; "Resync" restores Islandr's rules. Native installations need the [sudoers line](docs/install.md) for reading the ruleset, which new ones already have.
+- Added: the dashboard says whether everything is fine or what needs a look: a site gateway that is offline, an edge hub that stopped reporting, a firewall that refused or lost changes, a failed or overdue backup, a certificate with less than 30 days left. Each line leads to where it is fixed. Devices that are simply not connected are not listed. The same list is at `GET /api/v1/dashboard/operations`.
+- Added: for certificates over DNS-01 with Cloudflare, a link next to the token field opens Cloudflare's form with the one permission Islandr needs already filled in. You limit the token to your zone and paste it back.
+- Added: the DNS-01 check record can live in a zone of its own. A Cloudflare token can change every record in its zone; with a CNAME and the new field "Name for the check record", the token no longer needs your main zone ([how to](docs/install.md#certificate-over-dns-01-with-a-token-that-cannot-touch-your-domain), [ADR-0020](docs/adr/0020-dns01-challenge-with-manual-mode.md)).
+- Changed: saving no longer waits for the firewall. A change is stored at once and applied right afterwards; several changes in a row are applied together. The Firewall page shows "Applying …" until it is done, and `applying` in `GET /api/v1/firewall` tells scripts the same ([ADR-0037](docs/adr/0037-firewall-follows-the-commit.md)).
+- Changed: when the firewall refuses the latest changes, every admin page says so, not only the Firewall page. Until it is fixed the previous rules stay active, so Islandr tries again every hour and repeats the `firewall.apply_failed` webhook, marked `stillFailing`, while it still fails.
+- Changed: on a large screen the ruleset on the Firewall page uses the full height of the window.
+- Changed: the peer count in the user list opens the peer list filtered to that user.
+- Changed: each row in the user list has one button, "+ Peer", and a "⋯" menu for the rest: view access, admin rights, password, then disable and access until under "Offboarding", and delete at the end. The menu works with mouse, touch and keyboard and stays in view when the table is wider than the screen.
+- Changed: disabling a user asks first and says how many devices it switches off. The password is set in a dialog instead of in the row, and removing one is its own button; saving an empty field no longer removes it.
+- Changed: tables for peers, users and your own devices show relative times ("5 min ago"), with the exact time on hover. English timestamps use the 24-hour clock. The audit log keeps absolute times.
+- Changed: adding a device in "My access" asks only for what most people need; importing your own public key is under "Advanced". "Rotate key" is now "Replace key", and "Check" is now "Test connection".
+- Changed: the lists for users, peers and resources and the ACL matrix show placeholder rows while loading.
+- Fixed: System → DNS was an empty page in 1.7.0 and 1.7.1. Only the page was affected; name resolution kept working.
+- Fixed: deleting a network or changing its address range reaches the firewall at once when a role has access to the whole network. Before, the old range stayed open until the next change elsewhere.
+- Fixed: while the firewall was slow to respond, every other save on the hub had to wait for it and could fail.
+- Fixed: two changes at exactly the same moment, from two people or a script, could end in an error for one of them. They are now saved one after the other, and a slow answer from Microsoft or Google during a sign-in no longer holds up anybody else.
+- Fixed: in container installs the Firewall page said that firewall writes were paused although Islandr was applying them.
+- Fixed: dialogs are announced as dialogs by screen readers, close buttons in the ACL matrix have a name, and the device type shows which option has the keyboard focus. In "My access" the focus stays inside an open dialog and returns to where it was afterwards.
+- Fixed: a hub that signs in to Entra ID with a certificate no longer shows "Secret: missing", and the certificate in use no longer asks to be uploaded. The chosen sign-in method is marked as chosen.
+- Fixed: Microsoft 365 without a client secret, set up with a certificate, was listed as "Not yet configured" while another provider was active, and could not be switched back on there.
+- Fixed: the tooltip of the light/dark switch was German in the English interface.
+- Removed: the PostgreSQL driver and the `-Psqlite` build flag, for those who build from source ([ADR-0035](docs/adr/0035-sqlite-is-the-only-database.md)). The release binaries never contained the driver.
+
 ## 1.7.1
 
 - Security: browser RDP now checks the user, not only the sign-in. A user who had been disabled or deleted, or whose access window had closed, could still open a connection for as long as an earlier sign-in was valid (up to 12 hours). The same check applies to an admin who previews another user's access, and to the user being previewed. Only installations that switched browser RDP on are affected; it is off by default. This gap was reported by Ugur Celik (ucsurf). Thank you.

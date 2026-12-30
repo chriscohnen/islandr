@@ -50,8 +50,8 @@ Maps to: Q-1 Security · T-001
 | **Stimulus** | Changes a role grant (removes RDP access to Terminal-01 for role "Vertrieb") and clicks "Änderungen anwenden" |
 | **Artifact** | nftables ruleset on hub VM |
 | **Environment** | Production: 20 active peers, existing connections open |
-| **Response** | System recomputes ruleset, validates with `nft -c -f`, atomically applies with `nft -f`; new connections from Vertrieb peers to Terminal-01 port 3389 are dropped; existing connections survive the reload |
-| **Response Measure** | Ruleset applied within 2 seconds of API call; `nft list ruleset` no longer contains the removed rule; existing SSH sessions are not interrupted |
+| **Response** | System recomputes ruleset, validates with `nft -c -f`, atomically applies with `nft -f`; new and running connections from Vertrieb peers to Terminal-01 port 3389 are dropped; every connection that is still granted survives the reload |
+| **Response Measure** | Ruleset applied within 2 seconds of API call; `nft list ruleset` no longer contains the removed rule; an open RDP session of a Vertrieb peer stops with its next packet; SSH sessions that are still granted are not interrupted |
 
 Maps to: Q-2 Correctness · F-08
 

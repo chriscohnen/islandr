@@ -249,7 +249,7 @@ export default defineComponent({
 
     <!-- Create/edit modal -->
     <div v-if="modal" class="modal-backdrop" @click.self="closeModal">
-      <div class="modal">
+      <div class="modal" role="dialog" aria-modal="true">
         <div class="modal-header">
           <h2>{{ modal === 'create' ? t('webhooks.modal_create') : t('webhooks.modal_edit') }}</h2>
           <button class="btn btn-ghost btn-sm" @click="closeModal">✕</button>

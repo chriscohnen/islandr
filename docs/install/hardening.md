@@ -16,7 +16,7 @@ The short version: **islandr never runs as root.** It runs as the unprivileged
 islandr ALL=(root) NOPASSWD: /usr/sbin/nft -c -f /var/lib/islandr/islandr-nft-*.nft
 islandr ALL=(root) NOPASSWD: /usr/sbin/nft -f /var/lib/islandr/islandr-nft-*.nft
 islandr ALL=(root) NOPASSWD: /usr/sbin/nft delete table inet islandr
-islandr ALL=(root) NOPASSWD: /usr/bin/wg set wg0 *
+islandr ALL=(root) NOPASSWD: /usr/local/libexec/islandr-wg set wg0 *
 islandr ALL=(root) NOPASSWD: /usr/bin/wg show wg0 dump
 ```
 
@@ -53,8 +53,18 @@ pattern is kept only so that pinning a release before 1.2.0 still works. A hub
 upgraded to 26.04 in place keeps its pattern lines and stops applying firewall
 changes — see [sudo-rs on Ubuntu 26.04](../install.md#sudo-rs-on-ubuntu-2604).
 
-The `wg set wg0 *` line is fine on both: a bare `*` as the last argument is
-accepted by sudo-rs and still matches any number of arguments (measured).
+The `islandr-wg set wg0 *` line is fine on both: a bare `*` as the last argument
+is accepted by sudo-rs and still matches any number of arguments (measured).
+
+**Peer changes go through a helper, not through `wg` itself.** `wg set wg0 *`
+would also allow `preshared-key <any file>`. `wg` reads that file as root, and
+`wg show wg0 dump` prints the key it found. No sudoers pattern closes this: a
+`*` matches spaces too, so anything allowed in the middle allows more behind it.
+[`islandr-wg`](islandr-wg) accepts one peer per call and only `remove`,
+`allowed-ips` and `preshared-key`, and it takes the preshared key on standard
+input, never as a path. It must stay owned by root and writable by nobody else.
+Hubs set up before 1.8.0 keep `wg set wg0 *` until you
+[narrow the grant](../install.md#narrowing-the-wg-grant).
 
 **Network diagnostics have no entry here on purpose.** Neither `ping` nor
 `tracepath` ([ADR-0025](../adr/0025-network-diagnostic-helpers.md)) runs through sudo.
@@ -110,9 +120,10 @@ gid" error as above. Confirmed the hard way on 2026-08-08.
 
 Safe, and better than the alternative. The nft rulesets are staged in
 `/var/lib/islandr` (the only path the sudo grant covers), and the one real
-`/tmp` user — the short-lived file for `wg set ... preshared-key` — is written
-and consumed inside the same mount namespace, which sudo children inherit. The
-private namespace also keeps the preshared key out of a world-readable `/tmp`.
+`/tmp` user — the short-lived file for `wg set ... preshared-key`, on hubs that
+have neither the helper nor `/etc/wireguard/islandr` — is written and consumed
+inside the same mount namespace, which sudo children inherit. The private
+namespace also keeps the preshared key out of a world-readable `/tmp`.
 
 ### `ProtectSystem=strict` + `ReadWritePaths=/var/lib/islandr`
 

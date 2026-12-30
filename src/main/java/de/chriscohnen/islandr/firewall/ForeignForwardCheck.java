@@ -50,7 +50,6 @@ public class ForeignForwardCheck {
         static final Result NONE = new Result(true, List.of(), List.of());
     }
 
-    @Inject NftablesAdapter adapter;
     @Inject WanInterface wan;
     @ConfigProperty(name = "islandr.wg.interface") String wgInterface;
 
@@ -61,12 +60,11 @@ public class ForeignForwardCheck {
         return last;
     }
 
-    /** Reads the kernel ruleset and evaluates it. Never throws. */
-    public Result refresh() {
+    /** Evaluates the kernel ruleset, empty when it could not be read. Never throws. */
+    public Result refresh(Optional<String> kernel) {
         Result r;
         try {
-            Optional<String> json = adapter.listRuleset();
-            r = json.map(this::evaluate).orElse(Result.UNKNOWN);
+            r = kernel.map(this::evaluate).orElse(Result.UNKNOWN);
         } catch (RuntimeException e) {
             LOG.debugf("foreign forward check skipped: %s", e.getMessage());
             r = Result.UNKNOWN;

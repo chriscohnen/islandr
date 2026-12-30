@@ -32,11 +32,19 @@ public class MockNftablesAdapter implements NftablesAdapter {
     private final java.util.concurrent.atomic.AtomicInteger inFlight = new java.util.concurrent.atomic.AtomicInteger();
     public final java.util.concurrent.atomic.AtomicInteger maxInFlight = new java.util.concurrent.atomic.AtomicInteger();
 
+    /** Test hook: validate waits here (5 s at most) — an nft that takes its time. */
+    public volatile java.util.concurrent.CountDownLatch gate;
+    /** Test hook: thrown once by the next validate — an error that is not nft's verdict. */
+    public volatile RuntimeException failNext;
+
     /** What {@link #listRuleset()} returns; null = not readable. */
     public volatile String rulesetJson;
+    public volatile int listCount;
 
     @Override
     public java.util.Optional<String> listRuleset() {
+        listCount++;
+        if (forceUnavailable) throw new ProxyUnavailableException("mock: proxy unavailable");
         return java.util.Optional.ofNullable(rulesetJson);
     }
 
@@ -46,6 +54,12 @@ public class MockNftablesAdapter implements NftablesAdapter {
         if (validateDelayMs > 0) {
             try { Thread.sleep(validateDelayMs); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
         }
+        java.util.concurrent.CountDownLatch hold = gate;
+        if (hold != null) {
+            try { hold.await(5, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
+        RuntimeException once = failNext;
+        if (once != null) { failNext = null; inFlight.decrementAndGet(); throw once; }
         if (forceUnavailable) { inFlight.decrementAndGet(); throw new ProxyUnavailableException("mock: proxy unavailable"); }
         if (forceFailure != null) { inFlight.decrementAndGet(); return ValidationResult.fail(forceFailure); }
         return ValidationResult.success();
@@ -79,12 +93,15 @@ public class MockNftablesAdapter implements NftablesAdapter {
     public void resetForTests() {
         lastApplied = null;
         rulesetJson = null;
+        listCount = 0;
         applyCount = 0;
         forceFailure = null;
         forceUnavailable = false;
         bootTableResult = BootTableHandover.UNSUPPORTED;
         bootTableRemovalCount = 0;
         validateDelayMs = 0;
+        gate = null;
+        failNext = null;
         inFlight.set(0);
         maxInFlight.set(0);
     }

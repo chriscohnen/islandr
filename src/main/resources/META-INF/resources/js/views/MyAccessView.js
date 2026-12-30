@@ -1,7 +1,8 @@
 import { defineComponent } from "vue";
 import { Icon } from "/js/Icons.js";
-import { t, locale, formatDate } from "/js/i18n.js";
+import { t, locale, relativeTime, formatDate } from "/js/i18n.js";
 import { onEscape } from "/js/keyboard.js";
+import { useModalA11y } from "/js/modalA11y.js";
 import TopologyDiagram from "/js/TopologyDiagram.js";
 import TopologyWorldMap from "/js/TopologyWorldMap.js";
 import PortalActivityHeatmap from "/js/PortalActivityHeatmap.js";
@@ -148,18 +149,22 @@ export default defineComponent({
     },
   },
   async mounted() {
+    this._modalA11y = useModalA11y(this, "modalPanel");
     if (this.$route.query.as) {
       this.viewAsUserId = this.$route.query.as;
       this.viewAsUserName = this.$route.query.asName || this.$route.query.as;
     }
     await Promise.all([this.load(), this.loadGrants()]);
-    // Guarded on modalMode/rdpDialog being set — both are already null while
-    // an RDP session's own canvas keydown forwarding is active, so this never
-    // competes with keys meant for the remote session.
     this._offEscape = onEscape(() => {
       if (this.rdpDialog) this.closeRdpDialog();
       else if (this.modalMode) this.closeModal();
     });
+  },
+  watch: {
+    modalMode(v, old) {
+      if (v && !old) this._modalA11y?.onOpen();
+      else if (!v && old) this._modalA11y?.onClose();
+    },
   },
   beforeUnmount() {
     if (this._offEscape) this._offEscape();
@@ -898,6 +903,7 @@ export default defineComponent({
     },
 
 
+    relativeTime(iso) { return relativeTime(iso); },
     formatDate(iso) { return formatDate(iso); },
 
     // ── IronRDP browser-RDP ──────────────────────────────────────────────────
@@ -1326,8 +1332,8 @@ export default defineComponent({
               {{ p.enabled ? t('myaccess.status_active') : t('myaccess.status_disabled') }}
             </span>
           </td>
-          <td class="muted">{{ p.lastSeenAt ? formatDate(p.lastSeenAt) : "—" }}</td>
-          <td class="muted">{{ formatDate(p.createdAt) }}</td>
+          <td class="muted" :title="p.lastSeenAt ? formatDate(p.lastSeenAt) : ''">{{ p.lastSeenAt ? relativeTime(p.lastSeenAt) : "—" }}</td>
+          <td class="muted" :title="formatDate(p.createdAt)">{{ relativeTime(p.createdAt) }}</td>
           <td style="text-align: right">
             <!-- Every device: without a stored private key the .conf comes
                  back without its PrivateKey line and without a QR. -->
@@ -1725,9 +1731,9 @@ export default defineComponent({
       </p>
     </div>
 
-    <div v-if="(!viewAsUserId || modalMode === 'secret') && modalMode" class="modal-backdrop" @click.self="closeModal">
+    <div v-if="(!viewAsUserId || modalMode === 'secret') && modalMode" ref="modalPanel" class="modal-backdrop" @click.self="closeModal">
 
-      <div v-if="modalMode === 'create'" class="modal">
+      <div v-if="modalMode === 'create'" class="modal" role="dialog" aria-modal="true">
         <div class="modal-header">
           <h2>{{ t('myaccess.modal_new_device') }}</h2>
           <button class="btn btn-ghost btn-sm" @click="closeModal">✕</button>
@@ -1772,30 +1778,31 @@ export default defineComponent({
               <div class="field-hint">{{ t('myaccess.hub_hint') }}</div>
             </div>
 
-            <fieldset class="key-mode">
-              <legend>{{ t('peer.key_section') }}</legend>
-              <label class="key-mode-option">
-                <input type="radio" :checked="!importPublicKey" @change="importPublicKey = false" />
-                <div>
-                  <div class="key-mode-title">{{ t('peer.key_generate') }}</div>
-                  <div class="key-mode-hint">{{ t('myaccess.hint_generate') }}</div>
-                </div>
-              </label>
-              <label class="key-mode-option">
-                <input type="radio" :checked="importPublicKey" @change="importPublicKey = true" />
-                <div>
-                  <div class="key-mode-title">{{ t('peer.key_import') }}
-                    <span class="badge badge-success" style="margin-left: var(--space-2)"><Icon name="check" :size="12" />{{ t('myaccess.badge_safest') }}</span>
+            <details class="advanced-toggle">
+              <summary class="btn btn-ghost btn-sm" style="margin-top: var(--space-2)">{{ t('myaccess.advanced_toggle') }}</summary>
+              <fieldset class="key-mode" style="margin-top: var(--space-3)">
+                <legend>{{ t('myaccess.advanced_key_legend') }}</legend>
+                <label class="key-mode-option">
+                  <input type="radio" :checked="!importPublicKey" @change="importPublicKey = false" />
+                  <div>
+                    <div class="key-mode-title">{{ t('peer.key_generate') }}</div>
+                    <div class="key-mode-hint">{{ t('myaccess.hint_generate') }}</div>
                   </div>
-                  <div class="key-mode-hint">{{ t('myaccess.hint_own_key') }}</div>
-                </div>
-              </label>
-            </fieldset>
+                </label>
+                <label class="key-mode-option">
+                  <input type="radio" :checked="importPublicKey" @change="importPublicKey = true" />
+                  <div>
+                    <div class="key-mode-title">{{ t('myaccess.own_key_title') }}</div>
+                    <div class="key-mode-hint">{{ t('myaccess.hint_own_key') }}</div>
+                  </div>
+                </label>
+              </fieldset>
 
-            <div v-if="importPublicKey" class="field" style="margin-top: var(--space-4)">
-              <label for="devPub">{{ t('peer.field_pubkey') }}</label>
-              <input id="devPub" class="input mono" v-model="newDevice.publicKey" required :placeholder="t('peer.field_pubkey_ph')" />
-            </div>
+              <div v-if="importPublicKey" class="field" style="margin-top: var(--space-4)">
+                <label for="devPub">{{ t('peer.field_pubkey') }}</label>
+                <input id="devPub" class="input mono" v-model="newDevice.publicKey" required :placeholder="t('peer.field_pubkey_ph')" />
+              </div>
+            </details>
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-ghost" @click="closeModal">{{ t('peer.btn_cancel') }}</button>
@@ -1806,7 +1813,7 @@ export default defineComponent({
         </form>
       </div>
 
-      <div v-else-if="modalMode === 'rotate'" class="modal">
+      <div v-else-if="modalMode === 'rotate'" class="modal" role="dialog" aria-modal="true">
         <div class="modal-header">
           <h2>{{ t('myaccess.btn_rotate') }} — {{ rotatePeer?.name }}</h2>
           <button class="btn btn-ghost btn-sm" @click="closeModal">✕</button>
@@ -1831,7 +1838,7 @@ export default defineComponent({
         </form>
       </div>
 
-      <div v-else-if="modalMode === 'edit'" class="modal">
+      <div v-else-if="modalMode === 'edit'" class="modal" role="dialog" aria-modal="true">
         <div class="modal-header">
           <h2>{{ t('myaccess.btn_edit') }} — {{ editPeer?.name }}</h2>
           <button class="btn btn-ghost btn-sm" @click="closeModal">✕</button>
@@ -1881,7 +1888,7 @@ export default defineComponent({
         </form>
       </div>
 
-      <div v-else-if="modalMode === 'share'" class="modal">
+      <div v-else-if="modalMode === 'share'" class="modal" role="dialog" aria-modal="true">
         <div class="modal-header">
           <h2>{{ t('myaccess.share_title') }} — {{ sharePeer?.name }}</h2>
           <button class="btn btn-ghost btn-sm" @click="closeModal">✕</button>
@@ -2002,7 +2009,7 @@ export default defineComponent({
     </div>
     <!-- IronRDP credential dialog -->
     <div v-if="rdpDialog" class="modal-backdrop" @click.self="closeRdpDialog">
-      <div class="modal" style="max-width: 400px">
+      <div class="modal" role="dialog" aria-modal="true" style="max-width: 400px">
         <div class="modal-header">
           <h3 style="margin:0; font-size: var(--text-md)">{{ t('myaccess.rdp_dialog_title') }}</h3>
         </div>

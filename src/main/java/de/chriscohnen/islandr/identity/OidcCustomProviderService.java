@@ -1,5 +1,6 @@
 package de.chriscohnen.islandr.identity;
 
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -32,9 +33,10 @@ public class OidcCustomProviderService {
         return p;
     }
 
-    @Transactional
     public OidcCustomProvider create(OidcCustomProviderDto.CreateRequest req, String actor) {
         String issuerUrl = resolveIssuerUrl(req.preset(), req.domain(), req.issuerUrl());
+        // Asked before the transaction, here and below: other changes must not wait for the provider's answer.
+        OidcDiscoveryClient.Discovered endpoints = discovery.discover(issuerUrl);
 
         OidcCustomProvider p = new OidcCustomProvider();
         p.id = UUID.randomUUID().toString();
@@ -49,16 +51,23 @@ public class OidcCustomProviderService {
         p.updatedAt = p.createdAt;
         p.updatedBy = actor;
 
-        applyDiscovery(p, issuerUrl);
-        p.persist();
+        applyDiscovery(p, endpoints);
+        QuarkusTransaction.joiningExisting().run(() -> p.persist());
         return p;
     }
 
     /** Result of an update — mirrors {@link OidcProviderService.UpdateResult}. */
     public record UpdateResult(OidcCustomProvider provider, List<String> deactivatedOthers) {}
 
-    @Transactional
     public UpdateResult update(String id, OidcCustomProviderDto.UpdateRequest req, String actor) {
+        String issuerUrl = blankToNull(req.issuerUrl());
+        OidcDiscoveryClient.Discovered endpoints = issuerUrl == null || issuerUrl.equals(issuerUrlOf(id))
+                ? null : discovery.discover(issuerUrl);
+        return QuarkusTransaction.joiningExisting().call(() -> update(id, req, issuerUrl, endpoints, actor));
+    }
+
+    private UpdateResult update(String id, OidcCustomProviderDto.UpdateRequest req, String issuerUrl,
+                                OidcDiscoveryClient.Discovered endpoints, String actor) {
         OidcCustomProvider p = get(id);
 
         if (req.displayName() != null && !req.displayName().isBlank()) p.displayName = req.displayName().trim();
@@ -66,9 +75,9 @@ public class OidcCustomProviderService {
         if (req.allowedDomains() != null) p.allowedDomains = normaliseDomains(req.allowedDomains());
         if (req.clientSecret() != null && !req.clientSecret().isBlank()) p.clientSecret = req.clientSecret();
 
-        if (req.issuerUrl() != null && !req.issuerUrl().isBlank() && !req.issuerUrl().trim().equals(p.issuerUrl)) {
-            p.issuerUrl = req.issuerUrl().trim();
-            applyDiscovery(p, p.issuerUrl);
+        if (endpoints != null) {
+            p.issuerUrl = issuerUrl;
+            applyDiscovery(p, endpoints);
         }
 
         List<String> deactivated = List.of();
@@ -87,13 +96,15 @@ public class OidcCustomProviderService {
 
     /** Re-runs discovery without touching any other field — the admin UI's
      *  explicit "rediscover"/"test connection" action. */
-    @Transactional
     public OidcCustomProvider rediscover(String id, String actor) {
-        OidcCustomProvider p = get(id);
-        applyDiscovery(p, p.issuerUrl);
-        p.updatedAt = Instant.now();
-        p.updatedBy = actor;
-        return p;
+        OidcDiscoveryClient.Discovered endpoints = discovery.discover(issuerUrlOf(id));
+        return QuarkusTransaction.joiningExisting().call(() -> {
+            OidcCustomProvider p = get(id);
+            applyDiscovery(p, endpoints);
+            p.updatedAt = Instant.now();
+            p.updatedBy = actor;
+            return p;
+        });
     }
 
     @Transactional
@@ -107,8 +118,11 @@ public class OidcCustomProviderService {
 
     // -- helpers --------------------------------------------------------
 
-    private void applyDiscovery(OidcCustomProvider p, String issuerUrl) {
-        OidcDiscoveryClient.Discovered d = discovery.discover(issuerUrl);
+    private String issuerUrlOf(String id) {
+        return QuarkusTransaction.joiningExisting().call(() -> get(id).issuerUrl);
+    }
+
+    private static void applyDiscovery(OidcCustomProvider p, OidcDiscoveryClient.Discovered d) {
         p.authorizeEndpoint = d.authorizationEndpoint();
         p.tokenEndpoint = d.tokenEndpoint();
         p.jwksUri = d.jwksUri();

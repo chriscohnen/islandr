@@ -3,6 +3,7 @@ package de.chriscohnen.islandr.peer;
 import de.chriscohnen.islandr.settings.SettingsService;
 import de.chriscohnen.islandr.wg.WgAdapter;
 import de.chriscohnen.islandr.webhook.WebhookDispatcher;
+import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -129,18 +130,22 @@ public class ActivityPoller {
     }
 
     /** @return the public keys the interface currently carries. */
-    @Transactional
     Set<String> poll() {
         List<WgAdapter.PeerStatus> statuses;
         try {
+            // Before the transaction, which would make every other change wait for the answer.
             statuses = wg.showPeers(wgInterface);
         } catch (Exception ex) {
             LOG.debugf("wg showPeers threw: %s", ex.getMessage());
-            detectConnectionTransitions(Instant.now());
+            QuarkusTransaction.joiningExisting().run(() -> detectConnectionTransitions(Instant.now()));
             // The interface did not answer, so its key set is unknown — not
             // empty. Returning an empty set here would look like total drift.
             return null;
         }
+        return QuarkusTransaction.joiningExisting().call(() -> store(statuses));
+    }
+
+    private Set<String> store(List<WgAdapter.PeerStatus> statuses) {
         Map<String, WgAdapter.PeerStatus> byPubkey = new HashMap<>();
         for (WgAdapter.PeerStatus s : statuses) {
             byPubkey.put(s.publicKey(), s);

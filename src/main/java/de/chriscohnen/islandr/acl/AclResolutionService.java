@@ -425,7 +425,7 @@ public class AclResolutionService {
         List<de.chriscohnen.islandr.user.User> users =
                 de.chriscohnen.islandr.user.User.<de.chriscohnen.islandr.user.User>listAll(Sort.by("name"));
         List<AtlasDto.UserNode> userNodes = users.stream()
-                .map(u -> new AtlasDto.UserNode(u.id, u.name))
+                .map(u -> new AtlasDto.UserNode(u.id, u.name, u.email))
                 .toList();
 
         // Every user's effective role set: explicit user_roles membership

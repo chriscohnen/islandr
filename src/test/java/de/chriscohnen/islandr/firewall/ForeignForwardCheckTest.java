@@ -226,7 +226,7 @@ class ForeignForwardCheckTest {
     void unreadable_claimsNothing() {
         assertThat(check.evaluate("not json").checked()).isFalse();
         mock().rulesetJson = null;
-        assertThat(check.refresh().checked()).isFalse();
+        assertThat(check.refresh(adapter.listRuleset()).checked()).isFalse();
     }
 
     @Test
@@ -240,7 +240,7 @@ class ForeignForwardCheckTest {
                 chain("ip", "filter", "FORWARD", "forward", "drop"),
                 chain("ip", "filter", "ufw-user-forward", null, null));
 
-        var r = check.refresh();
+        var r = check.refresh(adapter.listRuleset());
 
         assertThat(r.ufwHints()).anyMatch(h -> h.endsWith("out on ens3 to 203.0.113.0/28") && h.startsWith("ufw route allow in on "));
         assertThat(check.last()).isEqualTo(r);

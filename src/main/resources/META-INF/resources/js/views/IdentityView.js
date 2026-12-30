@@ -4,6 +4,7 @@ import { onEscape } from "/js/keyboard.js";
 import { Icon } from "/js/Icons.js";
 import { confirmDialog } from "/js/confirmDialog.js";
 import { EntraCertificatePanel } from "/js/entraCertificate.js";
+import { isConfigured, secretStatusKey } from "/js/identityStatus.js";
 
 // Identity-Seite mit Hierarchie: aktiver Provider als Hero oben, alle anderen
 // als kompakte "Strip"-Karten darunter. Genau einer kann aktiv sein — das wird
@@ -544,9 +545,11 @@ export default defineComponent({
       return "Keycloak";
     },
 
-    isConfigured(p) {
-      return !!p.clientId && p.clientSecretSet &&
-             (p.providerKey !== "microsoft" || !!p.tenantId);
+    isConfigured,
+    secretStatusKey,
+    secretPlaceholder(p) {
+      if (p && p.clientSecretSet) return t("identity.secret_ph_set");
+      return t(p && p.certificateInUse ? "identity.secret_not_needed" : "identity.secret_ph_unset");
     },
 
     adminConsentUrl(p) {
@@ -566,7 +569,7 @@ export default defineComponent({
     </div>
 
     <div v-if="error" class="error-banner">{{ error }}</div>
-    <div v-if="loading" class="muted">{{ t('common.loading') }}</div>
+    <div v-if="loading" class="field-hint">{{ t('common.loading') }}</div>
 
     <template v-else>
       <!-- ====================== HERO ====================== -->
@@ -600,7 +603,7 @@ export default defineComponent({
             <dt>{{ t('identity.tenant') }}</dt><dd class="mono">{{ activeProvider.tenantId || "—" }}</dd>
           </div>
           <div><dt>{{ t('identity.client_id') }}</dt><dd class="mono">{{ activeProvider.clientId || "—" }}</dd></div>
-          <div><dt>{{ t('identity.secret') }}</dt><dd>{{ activeProvider.clientSecretSet ? t('identity.secret_set') : t('identity.secret_missing') }}</dd></div>
+          <div><dt>{{ t('identity.secret') }}</dt><dd>{{ t(secretStatusKey(activeProvider)) }}</dd></div>
         </dl>
 
         <div class="identity-hero-actions">
@@ -660,7 +663,7 @@ export default defineComponent({
             <p style="margin: var(--space-2) 0 0">{{ t('identity.sync_desc') }}</p>
             <template v-if="activeProvider.syncAccountStatus">
               <div style="display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; margin-top: var(--space-3)">
-                <label for="syncInterval" class="muted">{{ t('identity.sync_interval') }}</label>
+                <label for="syncInterval" class="field-hint">{{ t('identity.sync_interval') }}</label>
                 <select id="syncInterval" class="input" style="width: auto" :disabled="syncSaving"
                         :value="activeProvider.syncIntervalMinutes"
                         @change="setSync({ syncIntervalMinutes: Number($event.target.value) })">
@@ -733,7 +736,7 @@ export default defineComponent({
         <dl class="identity-hero-meta">
           <div><dt>{{ t('identity.domains') }}</dt><dd class="mono">{{ activeCustomProvider.allowedDomains || "—" }}</dd></div>
           <div><dt>{{ t('identity.client_id') }}</dt><dd class="mono">{{ activeCustomProvider.clientId || "—" }}</dd></div>
-          <div><dt>{{ t('identity.secret') }}</dt><dd>{{ activeCustomProvider.clientSecretSet ? t('identity.secret_set') : t('identity.secret_missing') }}</dd></div>
+          <div><dt>{{ t('identity.secret') }}</dt><dd>{{ t(secretStatusKey(activeCustomProvider)) }}</dd></div>
         </dl>
         <div class="identity-hero-actions">
           <button class="btn btn-secondary btn-sm" @click="startEditCustom(activeCustomProvider.id)">{{ t('identity.btn_edit') }}</button>
@@ -745,7 +748,7 @@ export default defineComponent({
       <section v-else-if="!editing && !customEditing" class="card identity-hero identity-hero--empty">
         <div class="eyebrow">{{ t('identity.step1') }}</div>
         <h2>{{ t('identity.choose_title') }}</h2>
-        <p class="muted">
+        <p class="field-hint">
           {{ t('identity.choose_desc') }}
         </p>
         <div class="identity-choice-grid">
@@ -787,7 +790,7 @@ export default defineComponent({
           <div class="identity-hero-text">
             <div class="eyebrow">{{ t('identity.config') }}</div>
             <h2>{{ providerLabel(editing) }}</h2>
-            <div class="muted" style="font-size: var(--text-sm)">
+            <div class="field-hint" style="font-size: var(--text-sm)">
               {{ t('identity.setup_intro_a') }}<template v-if="editing === 'microsoft'">{{ t('identity.setup_intro_ms') }}</template><template v-else>{{ t('identity.setup_intro_google') }}</template>{{ t('identity.setup_intro_b') }}
             </div>
           </div>
@@ -822,7 +825,7 @@ export default defineComponent({
           <div class="field">
             <label>{{ t('identity.secret') }}</label>
             <input class="input mono" type="password" v-model="draft.clientSecret"
-                   :placeholder="editingProvider && editingProvider.clientSecretSet ? t('identity.secret_ph_set') : t('identity.secret_ph_unset')" />
+                   :placeholder="secretPlaceholder(editingProvider)" />
             <div class="field-hint">{{ t('identity.secret_hint') }}</div>
           </div>
 
@@ -860,7 +863,7 @@ export default defineComponent({
           <div class="identity-hero-text">
             <div class="eyebrow">{{ t('identity.config') }}</div>
             <h2>{{ customCreatingPreset ? customPresetLabel(customCreatingPreset) : (editingCustomProvider && editingCustomProvider.displayName) }}</h2>
-            <div class="muted" style="font-size: var(--text-sm)">{{ t('identity.custom_setup_intro') }}</div>
+            <div class="field-hint" style="font-size: var(--text-sm)">{{ t('identity.custom_setup_intro') }}</div>
           </div>
         </div>
 
@@ -899,7 +902,7 @@ export default defineComponent({
           <div class="field">
             <label>{{ t('identity.secret') }}</label>
             <input class="input mono" type="password" v-model="customDraft.clientSecret"
-                   :placeholder="editingCustomProvider && editingCustomProvider.clientSecretSet ? t('identity.secret_ph_set') : t('identity.secret_ph_unset')" />
+                   :placeholder="secretPlaceholder(editingCustomProvider)" />
           </div>
           <div class="field field-full">
             <label>{{ t('identity.domains') }} <span class="muted" style="font-family: var(--font-sans); text-transform: none; letter-spacing: 0">(optional)</span></label>
@@ -912,7 +915,7 @@ export default defineComponent({
           <label>{{ t('identity.custom_discovery_status') }}</label>
           <div class="mono" style="font-size: var(--text-sm)">
             <span v-if="editingCustomProvider.discovered" style="color: var(--status-ok)">{{ t('identity.custom_discovered') }}</span>
-            <span v-else class="muted">{{ t('identity.custom_not_discovered') }}</span>
+            <span v-else class="field-hint">{{ t('identity.custom_not_discovered') }}</span>
           </div>
         </div>
 
@@ -939,7 +942,7 @@ export default defineComponent({
           </span>
           <div class="identity-strip-text">
             <div class="identity-strip-name">{{ providerLabel(p.providerKey) }}</div>
-            <div class="muted" style="font-size: var(--text-xs)">
+            <div class="field-hint">
               <template v-if="isConfigured(p) && anyProviderActive">{{ t('identity.strip_inactive') }}</template>
               <template v-else-if="isConfigured(p)">{{ t('identity.strip_active') }}</template>
               <template v-else>{{ t('identity.strip_none') }}</template>
@@ -958,7 +961,7 @@ export default defineComponent({
             </template>
             <!-- Irgendein Provider (fest oder custom) ist aktiv → nur Wechsel anbieten, kein Setup -->
             <template v-else>
-              <span class="muted" style="font-size: var(--text-xs); font-family: var(--font-sans); text-transform: none; letter-spacing: 0">
+              <span class="field-hint">
                 {{ t('identity.strip_blocked') }}
               </span>
               <button v-if="isConfigured(p)" class="btn btn-ghost btn-sm"
@@ -976,7 +979,7 @@ export default defineComponent({
           </span>
           <div class="identity-strip-text">
             <div class="identity-strip-name">{{ p.displayName }}</div>
-            <div class="muted" style="font-size: var(--text-xs)">
+            <div class="field-hint">
               <template v-if="p.discovered && p.clientSecretSet && anyProviderActive">{{ t('identity.strip_inactive') }}</template>
               <template v-else-if="p.discovered && p.clientSecretSet">{{ t('identity.strip_active') }}</template>
               <template v-else>{{ t('identity.strip_none') }}</template>
@@ -994,7 +997,7 @@ export default defineComponent({
               </button>
             </template>
             <template v-else>
-              <span class="muted" style="font-size: var(--text-xs); font-family: var(--font-sans); text-transform: none; letter-spacing: 0">
+              <span class="field-hint">
                 {{ t('identity.strip_blocked') }}
               </span>
               <button v-if="p.discovered && p.clientSecretSet" class="btn btn-ghost btn-sm"
@@ -1017,7 +1020,7 @@ export default defineComponent({
           </span>
           <div class="identity-strip-text">
             <div class="identity-strip-name">{{ t('identity.add_another_title') }}</div>
-            <div class="muted" style="font-size: var(--text-xs)">{{ t('identity.add_another_desc') }}</div>
+            <div class="field-hint">{{ t('identity.add_another_desc') }}</div>
           </div>
           <div class="identity-strip-actions">
             <button v-for="preset in ['auth0', 'okta', 'custom']" :key="preset"
@@ -1038,7 +1041,7 @@ export default defineComponent({
           </span>
           <div class="identity-strip-text">
             <div class="identity-strip-name">{{ t('identity.local_label') }}</div>
-            <div class="muted" style="font-size: var(--text-xs)">
+            <div class="field-hint">
               {{ t('identity.local_desc') }}
             </div>
           </div>
@@ -1048,13 +1051,13 @@ export default defineComponent({
       <!-- ========= GOOGLE WORKSPACE DIRECTORY IMPORT CONFIG ========= -->
       <template v-if="providers.some(p => p.providerKey === 'google')">
         <h2 style="margin-top: var(--space-8); margin-bottom: var(--space-3); font-size: var(--text-md)">{{ t('identity.gws_section') }}</h2>
-        <p class="muted" style="font-size: var(--text-sm); margin-bottom: var(--space-4)">{{ t('identity.gws_desc') }}</p>
+        <p class="field-hint" style="font-size: var(--text-sm); margin-bottom: var(--space-4)">{{ t('identity.gws_desc') }}</p>
         <div class="card card-pad" style="max-width: 560px">
           <div v-if="gwsError" class="error-banner" style="margin-bottom: var(--space-3)">{{ gwsError }}</div>
           <div v-if="gwsSaved" style="margin-bottom: var(--space-3); font-size: var(--text-sm); color: var(--status-ok)">{{ t('identity.gws_saved') }}</div>
           <p style="font-size: var(--text-sm); margin-bottom: var(--space-4)">
             <span v-if="gwsConfigured" style="color: var(--status-ok)">{{ t('identity.gws_configured') }}</span>
-            <span v-else class="muted">{{ t('identity.gws_not_configured') }}</span>
+            <span v-else class="field-hint">{{ t('identity.gws_not_configured') }}</span>
           </p>
           <div class="field">
             <label>{{ t('identity.gws_sa_json') }}</label>
@@ -1062,7 +1065,7 @@ export default defineComponent({
                       style="font-family: var(--font-mono); font-size: var(--text-xs); resize: vertical"
                       v-model="gwsForm.serviceAccountJson"
                       :placeholder="t('identity.gws_sa_json_ph')" />
-            <span class="muted" style="font-size: var(--text-xs); display: block; margin-top: var(--space-1)">
+            <span class="field-hint" style="display: block; margin-top: var(--space-1)">
               {{ t('identity.gws_sa_json_hint') }}
               <a href="https://console.cloud.google.com/iam-admin/serviceaccounts" target="_blank" rel="noopener">console.cloud.google.com</a>
             </span>
@@ -1072,7 +1075,7 @@ export default defineComponent({
             <input class="input" type="email"
                    v-model="gwsForm.impersonationEmail"
                    :placeholder="t('identity.gws_email_ph')" />
-            <span class="muted" style="font-size: var(--text-xs); display: block; margin-top: var(--space-1)">{{ t('identity.gws_email_hint') }}</span>
+            <span class="field-hint" style="display: block; margin-top: var(--space-1)">{{ t('identity.gws_email_hint') }}</span>
           </div>
           <div style="display: flex; gap: var(--space-3)">
             <button class="btn btn-primary btn-sm" :disabled="gwsSaving" @click="saveGwsSettings">
@@ -1087,7 +1090,7 @@ export default defineComponent({
 
       <!-- ====================== CONFIRM-DIALOG ====================== -->
       <div v-if="pendingSwitch" class="modal-backdrop" @click.self="abortSwitch">
-        <div class="modal modal-sm">
+        <div class="modal modal-sm" role="dialog" aria-modal="true">
           <div class="modal-header">
             <h2>{{ t('identity.confirm_switch_title') }}</h2>
             <button class="btn btn-ghost btn-sm" @click="abortSwitch">✕</button>
@@ -1096,7 +1099,7 @@ export default defineComponent({
             <p>
               {{ t('identity.confirm_switch', { current: pendingSwitchLabel('current'), next: pendingSwitchLabel('pending') }) }}
             </p>
-            <p class="muted" style="font-size: var(--text-sm)">
+            <p class="field-hint" style="font-size: var(--text-sm)">
               {{ t('identity.confirm_info') }}
             </p>
           </div>

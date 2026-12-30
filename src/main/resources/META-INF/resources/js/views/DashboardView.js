@@ -5,13 +5,16 @@ import ActivityHeatmap from "/js/ActivityHeatmap.js";
 import PeerTrafficRanking from "/js/PeerTrafficRanking.js";
 import Sparkline from "/js/Sparkline.js";
 import { Icon } from "/js/Icons.js";
-import { t, locale, relativeTime, formatDate } from "/js/i18n.js";
+import { t, locale, relativeTime, formatDate, formatDay } from "/js/i18n.js";
+import { operationRows } from "/js/operations.js";
 import { connectionBadgeClass, connectionLabelKey } from "/js/peerStatus.js";
 import { hub } from "/js/hub.js";
 
 const LIVE_POLL_MS = 10000;
 // The tiles that move on their own (traffic, hub load) refresh this often.
 const TILE_POLL_MS = 5000;
+// What needs a look changes slowly; an open dashboard still notices by itself.
+const OPERATIONS_POLL_MS = 60000;
 // Sustained throughput above this reads as an active transfer (a big
 // download, a backup, streaming) rather than background keepalive/chatter —
 // the topology diagram draws its link thicker past this point (issue #34).
@@ -34,6 +37,7 @@ export default defineComponent({
       liveMode: false,
       livePeers: [],       // from /api/v1/peers/live polling
       liveError: null,
+      operationsKnown: true, // false after a failed refresh: then nobody claims that all is fine
       _liveTimer: null,
       _prevLiveBytes: new Map(), // publicKey -> rxBytes+txBytes from the previous poll, for the traffic-flowing delta (issue #34)
     };
@@ -41,10 +45,12 @@ export default defineComponent({
   async mounted() {
     await this.load();
     this._tileTimer = setInterval(() => this._pollTiles(), TILE_POLL_MS);
+    this._operationsTimer = setInterval(() => this._pollOperations(), OPERATIONS_POLL_MS);
   },
   beforeUnmount() {
     this._stopLive();
     if (this._tileTimer) { clearInterval(this._tileTimer); this._tileTimer = null; }
+    if (this._operationsTimer) { clearInterval(this._operationsTimer); this._operationsTimer = null; }
   },
   computed: {
     _lang() { return locale.current; },
@@ -104,6 +110,21 @@ export default defineComponent({
       }
       return issues;
     },
+    attention() {
+      return operationRows(this.data?.operations?.items, Date.now());
+    },
+    attentionTitle() {
+      const n = this.attention.length;
+      return n === 1 ? t("ops.attention_one") : t("ops.attention_many", { n });
+    },
+    allFine() {
+      const ops = this.data?.operations;
+      return !!ops && this.operationsKnown && ops.checked.length > 0
+        && ops.items.length === 0 && this.setupIssues.length === 0;
+    },
+    checkedLine() {
+      return t("ops.checked", { areas: this.data.operations.checked.map((a) => t("ops.area_" + a)).join(", ") });
+    },
     // World-map tab only makes sense once there's actually something
     // geographic to show — ADR-0021 (revised 2026-07-26): hub coordinates
     // set AND at least one geocoded site-peer, so a hub + single remote
@@ -130,6 +151,7 @@ export default defineComponent({
         const res = await fetch("/api/v1/dashboard");
         if (!res.ok) throw new Error("HTTP " + res.status);
         this.data = await res.json();
+        this.operationsKnown = true;
         if (this.activeTab === "map" && !this.worldMapAvailable) this.activeTab = "topology";
       } catch (e) {
         this.error = t("dashboard.error_load", { error: e.message });
@@ -150,6 +172,20 @@ export default defineComponent({
           trafficSeries: live.trafficSeries, hostSeries: live.hostSeries,
           dnsSeries: live.dnsSeries };
       } catch (e) { /* keep the last reading */ }
+    },
+    async _pollOperations() {
+      if (!this.data || document.hidden) return;
+      try {
+        const res = await fetch("/api/v1/dashboard/operations");
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        this.data = { ...this.data, operations: await res.json() };
+        this.operationsKnown = true;
+      } catch (e) {
+        this.operationsKnown = false;
+      }
+    },
+    attentionText(row) {
+      return t(row.text, { name: row.name, time: relativeTime(row.time), day: formatDay(row.day) });
     },
     trafficSpark() {
       return (this.data.trafficSeries || []).map((p) => p.rxBytes + p.txBytes);
@@ -293,7 +329,25 @@ export default defineComponent({
     <div v-if="loading && !data" class="muted">{{ t('common.loading') }}</div>
 
     <div v-else-if="data">
-      <!-- Setup status — only shown when there's something to say. Empty means good. -->
+      <!-- What needs a look in the running hub; each line leads to where it is fixed. -->
+      <div v-if="attention.length > 0" class="callout callout-warning" role="status">
+        <Icon name="alert" :size="18" style="flex: none" />
+        <div>
+          <strong>{{ attentionTitle }}</strong>
+          <ul class="callout-list">
+            <li v-for="row in attention" :key="row.id">
+              <span :title="row.when ? formatDate(row.when) : null">{{ attentionText(row) }}</span>
+              <router-link :to="row.to">{{ t(row.link) }} →</router-link>
+            </li>
+          </ul>
+        </div>
+      </div>
+      <div v-else-if="allFine" class="callout callout-ok" role="status">
+        <Icon name="check" :size="18" style="flex: none" />
+        <div><strong>{{ t('ops.ok') }}</strong><span style="margin-left: var(--space-2)">{{ checkedLine }}</span></div>
+      </div>
+
+      <!-- Setup status — only while something is open. -->
       <div v-if="setupIssues.length > 0" style="display: grid; gap: var(--space-3); margin-bottom: var(--space-5)">
         <div v-for="(issue, i) in setupIssues" :key="i"
              :class="['callout', issue.severity === 'warning' ? 'callout-warning' : 'callout-info']">
@@ -302,9 +356,6 @@ export default defineComponent({
             <router-link v-if="issue.link" :to="issue.link" style="margin-left: var(--space-2)">{{ issue.linkText }} →</router-link>
           </div>
         </div>
-      </div>
-      <div v-else class="callout callout-info" style="margin-bottom: var(--space-5)">
-        <div>{{ t('dashboard.setup_complete') }}</div>
       </div>
 
       <!-- KPI grid -->
@@ -326,7 +377,7 @@ export default defineComponent({
           </div>
           <div style="font-family: var(--font-mono); font-size: var(--text-2xl); font-weight: 600; color: var(--fg1)">{{ data.users.total }}</div>
           <div class="muted" style="font-size: var(--text-sm); margin-top: var(--space-2); font-family: var(--font-sans); text-transform: none; letter-spacing: 0">
-            <span class="badge badge-info">{{ data.users.admins }} Admin{{ data.users.admins === 1 ? "" : "s" }}</span>
+            <span class="badge badge-info">{{ t(data.users.admins === 1 ? 'dashboard.admins_one' : 'dashboard.admins_many', { n: data.users.admins }) }}</span>
           </div>
         </router-link>
 
@@ -366,7 +417,7 @@ export default defineComponent({
               {{ relativeTime(data.firewall.lastOkAt) }}
             </span>
           </div>
-          <div v-if="data.firewall.stderr" class="muted" style="margin-top: var(--space-2); font-size: var(--text-xs); color: var(--warning-fg, #b45309); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono)">
+          <div v-if="data.firewall.stderr" class="muted" style="margin-top: var(--space-2); font-size: var(--text-xs); color: var(--warning-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono)">
             {{ data.firewall.stderr }}
           </div>
         </a>

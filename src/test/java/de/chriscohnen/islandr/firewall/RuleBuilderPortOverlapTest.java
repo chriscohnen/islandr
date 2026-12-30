@@ -67,7 +67,7 @@ class RuleBuilderPortOverlapTest {
 
     @Transactional
     String ruleset() {
-        return builder.build().rulesetText();
+        return RulesetTexts.withoutMarks(builder.build().rulesetText());
     }
 
     private static final String DROP = "10.92.0.10 tcp dport 3389 drop";

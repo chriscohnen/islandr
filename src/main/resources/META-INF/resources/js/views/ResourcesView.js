@@ -1096,7 +1096,14 @@ export default defineComponent({
     </div>
 
     <div v-if="error" class="error-banner">{{ error }}</div>
-    <div v-if="loading" class="muted">{{ t('common.loading') }}</div>
+    <div v-if="loading" style="display: flex; flex-direction: column; gap: var(--space-3)">
+      <div v-for="i in 4" :key="i" style="display: flex; gap: var(--space-4); align-items: center">
+        <div class="skeleton" style="width: 24px; height: 24px; border-radius: var(--radius-sm)"></div>
+        <div class="skeleton" style="flex: 2; height: 14px"></div>
+        <div class="skeleton" style="flex: 1; height: 14px"></div>
+        <div class="skeleton" style="width: 48px; height: 14px"></div>
+      </div>
+    </div>
 
     <div v-else-if="resources.length === 0" class="empty-state">
       <h2>{{ t('resources.empty_title') }}</h2>

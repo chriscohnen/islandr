@@ -80,6 +80,7 @@ class AcmeDns01Test {
         s.acmeChallengeType = "http-01";
         s.acmeDnsProvider = null;
         s.acmeDnsApiToken = null;
+        s.acmeDnsChallengeName = null;
         s.acmeDnsPendingRecordName = null;
         s.acmeDnsPendingRecordValue = null;
         s.acmeDnsPendingOrderUrl = null;
@@ -109,6 +110,11 @@ class AcmeDns01Test {
         s.acmeChallengeType = challengeType;
         s.acmeDnsProvider = provider;
         s.acmeDnsApiToken = apiToken;
+    }
+
+    @Transactional
+    void delegateChallengeTo(String name) {
+        settingsSvc.get().acmeDnsChallengeName = name;
     }
 
     private void stubAcmeUpToAuthz(String challengeType) {
@@ -209,6 +215,73 @@ class AcmeDns01Test {
         assertThat(body.get("name")).isEqualTo("_acme-challenge." + DOMAIN);
         // 43 chars — unpadded base64url of a 32-byte SHA-256 digest (RFC 8555 §8.4).
         assertThat((String) body.get("content")).hasSize(43);
+    }
+
+    // --- Cloudflare, challenge delegated to a zone of its own ----------------
+
+    private static final String DELEGATED_NAME = "vpn.acme-only.test";
+    private static final String CF_DELEGATED = "https://api.cloudflare.com/client/v4/zones?name=" + DELEGATED_NAME;
+    private static final String CF_DELEGATED_ZONE = "https://api.cloudflare.com/client/v4/zones?name=acme-only.test";
+    private static final String CF_DELEGATED_RECORDS = "https://api.cloudflare.com/client/v4/zones/zone-acme/dns_records";
+    private static final String CF_DELEGATED_DELETE = CF_DELEGATED_RECORDS + "/record-9";
+
+    private void stubDelegatedZone() {
+        http.stubJson(CF_DELEGATED, 200, "{\"result\":[]}");
+        http.stubJson(CF_DELEGATED_ZONE, 200, "{\"result\":[{\"id\":\"zone-acme\"}]}");
+        http.postBodyStub(CF_DELEGATED_RECORDS, 200, """
+                {"success":true,"result":{"id":"record-9"}}
+                """, Map.of("content-type", "application/json"));
+        http.deleteStub(CF_DELEGATED_DELETE, 200, """
+                {"success":true}
+                """, Map.of("content-type", "application/json"));
+    }
+
+    @Test
+    void issueCertificate_dns01Cloudflare_delegated_writesUnderTheGivenNameAndCleansUp() throws Exception {
+        configure("dns-01", "cloudflare", "cf-token-abc");
+        delegateChallengeTo(DELEGATED_NAME);
+        stubAcmeUpToAuthz("dns-01");
+        stubDelegatedZone();
+
+        acme.issueCertificate();
+
+        assertThat(currentSettings().tlsCertPem).isEqualTo(FAKE_CERT_PEM);
+        FakeHttpFetcher.Call create = FakeHttpFetcher.calls.stream()
+                .filter(c -> CF_DELEGATED_RECORDS.equals(c.url()) && c.rawBody() != null)
+                .findFirst().orElseThrow();
+        Map<?, ?> body = new com.fasterxml.jackson.databind.ObjectMapper().readValue(create.rawBodyText(), Map.class);
+        assertThat(body.get("name")).isEqualTo(DELEGATED_NAME);
+        assertThat((String) body.get("content")).hasSize(43);
+        assertThat(FakeHttpFetcher.calls).as("record removed from the delegated zone")
+                .anyMatch(c -> "DELETE".equals(c.method()) && CF_DELEGATED_DELETE.equals(c.url()));
+    }
+
+    /** The point of the delegation: a token that only knows the throwaway zone is enough. */
+    @Test
+    void issueCertificate_dns01Cloudflare_delegated_neverAsksForTheZoneOfTheHub() {
+        configure("dns-01", "cloudflare", "cf-token-abc");
+        delegateChallengeTo(DELEGATED_NAME);
+        stubAcmeUpToAuthz("dns-01");
+        stubDelegatedZone();
+        stubCloudflareZoneWalkUp();
+
+        acme.issueCertificate();
+
+        assertThat(FakeHttpFetcher.calls).filteredOn(c -> c.url().startsWith("https://api.cloudflare.com/"))
+                .isNotEmpty()
+                .noneMatch(c -> c.url().contains("example.test") || c.url().contains("zone-1"));
+    }
+
+    /** By hand, the admin puts the record wherever they like; the name asked for stays the standard one. */
+    @Test
+    void issueCertificate_dns01Manual_ignoresTheDelegatedName() {
+        configure("dns-01", "manual", null);
+        delegateChallengeTo(DELEGATED_NAME);
+        stubAcmeUpToAuthz("dns-01");
+
+        acme.issueCertificate();
+
+        assertThat(currentSettings().acmeDnsPendingRecordName).isEqualTo("_acme-challenge." + DOMAIN);
     }
 
     @Test
